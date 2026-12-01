@@ -43,7 +43,7 @@ export function NumberInput({
   value: number | null;
   onChange: (v: number | null) => void;
   prefix?: string;
-  suffix?: string;
+  suffix?: ReactNode;
   placeholder?: string;
   step?: number | 'any';
   min?: number;

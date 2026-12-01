@@ -2,6 +2,7 @@ import type { StrategyId, StrategySettings, ZeroBasedCategory } from '../lib/typ
 import { PERIOD_NOUN } from '../lib/frequency';
 import { money, recommend, STRATEGIES, STRATEGY_BY_ID, type Plan } from '../lib/plan';
 import { uid } from '../lib/storage';
+import { FloorField } from './FloorField';
 import { Alert, Card, Dot, MoneyField, NumberInput, SectionTitle, Select, Slider, TONE_HEX } from './ui';
 
 export function SavingsSection({
@@ -134,17 +135,12 @@ function StrategyControls({ strategy, settings, setSettings, plan }: { strategy:
               ))}
             </div>
           </div>
-          <MoneyField
-            label="Minimum Weekly Living Cash Floor"
-            suffix="/wk"
-            value={settings.floorWeekly}
-            onChange={(v) => setSettings({ floorWeekly: v ?? 0 })}
-            hint="Protects baseline gas & food money on short weeks. Set 0 to disable."
-          />
+          <FloorField plan={plan} setSettings={setSettings} />
         </div>
       );
     case 'hillValley':
       return (
+        <div className="space-y-4">
         <MoneyField
           label="Weekly Living Cash Cap (Baseline)"
           suffix="/wk"
@@ -152,11 +148,18 @@ function StrategyControls({ strategy, settings, setSettings, plan }: { strategy:
           onChange={(v) => setSettings({ hvCapWeekly: v ?? 0 })}
           hint={`You'll keep the same living money every week; every dollar above it after bills goes to savings.${plan.freq !== 'weekly' ? ` (${money(settings.hvCapWeekly * (plan.freq === 'biweekly' ? 2 : plan.freq === 'semimonthly' ? 52 / 24 : 52 / 12))}/${noun})` : ''}`}
         />
+        <FloorField plan={plan} setSettings={setSettings} />
+        </div>
       );
     case 'zeroBased':
       return <ZeroBasedEditor settings={settings} setSettings={setSettings} plan={plan} />;
     default:
-      return <p className="text-sm text-slate-400">{STRATEGY_BY_ID[strategy].blurb} Bills are covered first inside the living/needs bucket.</p>;
+      return (
+        <div className="space-y-4">
+          <p className="text-sm text-slate-400">{STRATEGY_BY_ID[strategy].blurb} Bills are covered first inside the living/needs bucket.</p>
+          <FloorField plan={plan} setSettings={setSettings} />
+        </div>
+      );
   }
 }
 

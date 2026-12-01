@@ -57,6 +57,7 @@ export function defaultState(): AppState {
     settings: {
       bfSavePct: 70,
       floorWeekly: 85,
+      floorMode: 'auto',
       hvCapWeekly: 300,
       zbCategories: [cat('Groceries', 0, 'spend'), cat('Gas', 0, 'spend'), cat('Emergency Fund', 0, 'savings')],
     },
@@ -116,7 +117,6 @@ export function presetState(id: PresetId): AppState {
     ];
     s.cushion = 500;
     s.strategy = 'billsFirst';
-    s.settings.floorWeekly = 85;
   } else if (id === 'swing') {
     s.incomeMode = 'known';
     s.known = { ...s.known, payMode: 'swing', swing: { ...s.known.swing, rotation: '223', frequency: 'weekly', shortAmount: 1020, longAmount: 1410, current: 'S' } };
@@ -250,6 +250,13 @@ export function sanitize(raw: unknown): AppState {
     settings: {
       bfSavePct: num(st.bfSavePct, d.settings.bfSavePct),
       floorWeekly: num(st.floorWeekly, d.settings.floorWeekly),
+      // Saves from before the auto floor existed: the untouched old default (85) becomes Auto.
+      floorMode:
+        st.floorMode === 'auto' || st.floorMode === 'custom'
+          ? st.floorMode
+          : typeof st.floorWeekly === 'number' && st.floorWeekly !== 85
+            ? 'custom'
+            : 'auto',
       hvCapWeekly: num(st.hvCapWeekly, d.settings.hvCapWeekly),
       zbCategories: Array.isArray(st.zbCategories)
         ? st.zbCategories.filter(isObj).slice(0, 100).map((c) => ({

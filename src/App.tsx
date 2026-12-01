@@ -184,10 +184,10 @@ export default function App() {
             plan={plan}
             priv={priv}
             setPriv={setPriv}
-            setFloor={(floorWeekly) => setSettings({ floorWeekly })}
-            onSaveWish={(name, price) => {
-              setPriv((p) => ({ wishlist: [...p.wishlist, { id: uid(), name, price, priority: 'medium', createdAt: Date.now(), hasPhoto: false }] }));
-              notify(`Saved “${name}” to your private wishlist.`);
+            setSettings={setSettings}
+            onSaveWish={(d) => {
+              setPriv((p) => ({ wishlist: [...p.wishlist, { id: uid(), name: d.name, price: d.price, priority: 'medium', createdAt: Date.now(), hasPhoto: false, saved: d.saved, targetDate: d.targetDate, log: [] }] }));
+              notify(`Saved “${d.name}” to your private wishlist.`);
             }}
           />
         </div>
@@ -199,7 +199,7 @@ export default function App() {
             setPriv={setPriv}
             notify={notify}
             onCheck={(item) => {
-              setPriv((p) => ({ affordTab: 'purchase', purchase: { ...p.purchase, name: item.name, price: item.price } }));
+              setPriv((p) => ({ affordTab: 'purchase', purchase: { ...p.purchase, name: item.name, price: item.price, alreadySaved: item.saved, targetDate: item.targetDate } }));
               scrollTo('afford');
             }}
           />

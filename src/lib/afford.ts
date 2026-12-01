@@ -1,4 +1,5 @@
 import type { AppState, BillFrequency, PayFrequency } from './types';
+import { addDays, paydaysBetween, snapAnchor, startOfDay, type Payday, type PaySchedule } from './calendar';
 import { BILL_OCCURRENCES_PER_YEAR, billPerPaycheck, PERIODS_PER_YEAR, WEEKS_PER_PERIOD } from './frequency';
 import { allocate, type Allocation, type Plan } from './plan';
 
@@ -54,7 +55,7 @@ export function analyzeNewBill(state: AppState, plan: Plan, amount: number, freq
   const f = plan.freq;
   const perCheck = billPerPaycheck(amount, frequency, f);
   const annual = Math.max(0, amount) * BILL_OCCURRENCES_PER_YEAR[frequency];
-  const floor = Math.max(0, state.settings.floorWeekly) * WEEKS_PER_PERIOD[f];
+  const floor = plan.floor.active * WEEKS_PER_PERIOD[f];
 
   const seen = new Set<string>();
   const checks = plan.cycle.filter((c) => (seen.has(c.key) ? false : (seen.add(c.key), true)));
@@ -75,8 +76,8 @@ export function analyzeNewBill(state: AppState, plan: Plan, amount: number, freq
       leftoverAfter,
       floor,
       verdict,
-      before: allocate(c.net, plan.setAside, f, state.strategy, state.settings),
-      after: allocate(c.net, plan.setAside + perCheck, f, state.strategy, state.settings),
+      before: allocate(c.net, plan.setAside, f, state.strategy, plan.effSettings),
+      after: allocate(c.net, plan.setAside + perCheck, f, state.strategy, plan.effSettings),
     };
   });
 
@@ -213,4 +214,157 @@ export const checkName = (label: string) => (/check$/i.test(label.trim()) ? labe
 
 function fmt(n: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
+}
+
+// ---------- target-date goals (Save Fresh / Use Existing) ----------
+
+/** Short-week item slice may use at most this share of that check's savings slice (keeps 75% intact). */
+export const SHORT_WEEK_MAX_SHARE = 0.25;
+export const GOAL_COMFORT_MAX = 0.35;
+export const GOAL_PUSHING_MAX = 0.75;
+
+/** The real pay calendar, or one that assumes today is a payday when none is set. */
+export function goalSchedule(plan: Plan, today: Date): PaySchedule {
+  if (plan.schedule) return plan.schedule;
+  const t = startOfDay(today);
+  return { freq: plan.freq, anchor: snapAnchor(t, plan.freq), anchorIndex: plan.startIndex, cycleLen: plan.cycle.length, today: t };
+}
+
+/** Paydays from `from` (default today, inclusive) through the target date. */
+export function paydaysUntil(plan: Plan, target: Date, today: Date, from: Date = today): Payday[] {
+  const t = startOfDay(today);
+  const f = startOfDay(from) < t ? t : startOfDay(from);
+  if (startOfDay(target) < f) return [];
+  return paydaysBetween(goalSchedule(plan, t), f, target);
+}
+
+export interface GoalPayday {
+  date: Date;
+  key: string;
+  label: string;
+  net: number;
+  /** This check's savings transfer under the active savings rule. */
+  savingsSlice: number;
+  /** Most that could go to the item without dipping below the living floor. */
+  safeMax: number;
+  isShort: boolean;
+  /** Comfort-weighted amount to set aside for the item on this payday. */
+  amount: number;
+}
+
+export interface GoalPlan {
+  remaining: number;
+  target: Date;
+  paydays: GoalPayday[];
+  count: number;
+  /** Remaining ÷ paydays. */
+  average: number;
+  /** Σ savings slices across those paydays. */
+  capacity: number;
+  /** Σ cash above bills + living floor across those paydays. */
+  hardCap: number;
+  usage: number;
+  rating: Verdict;
+  /** True when checks differ (alternating / swing) so short/long amounts are shown. */
+  split: boolean;
+  shortAmount: number;
+  longAmount: number;
+  /** Fully fundable without dipping below the floor or the short-week 75% rule. */
+  feasible: boolean;
+  earliestComfortable: Date | null;
+  next: GoalPayday | null;
+}
+
+function goalRows(plan: Plan, paydays: Payday[]): GoalPayday[] {
+  const nets = plan.cycle.map((c) => c.net);
+  const maxBase = Math.max(...nets);
+  const split = new Set(nets.map((n) => Math.round(n * 100))).size > 1;
+  const floorPer = plan.floor.active * WEEKS_PER_PERIOD[plan.freq];
+  return paydays.map((p) => {
+    const c = plan.checkFor(p);
+    const a = allocate(c.net, plan.setAside, plan.freq, plan.strategy, plan.effSettings);
+    return {
+      date: p.date,
+      key: c.base.key,
+      label: c.base.label,
+      net: c.net,
+      savingsSlice: Math.max(0, a.savings),
+      safeMax: Math.max(0, c.net - plan.setAside - floorPer),
+      isShort: split && c.base.net < maxBase - 0.005,
+      amount: 0,
+    };
+  });
+}
+
+/** Water-fill `need` across rows by weight, never exceeding each row's cap. */
+function fill(rows: GoalPayday[], need: number, cap: (r: GoalPayday) => number, weight: (r: GoalPayday) => number): number {
+  for (let iter = 0; iter < 50 && need > 0.005; iter++) {
+    const open = rows.filter((r) => cap(r) - r.amount > 0.005);
+    if (!open.length) break;
+    let W = open.reduce((s, r) => s + Math.max(0, weight(r)), 0);
+    const w = W > 0 ? weight : () => 1;
+    if (W <= 0) W = open.length;
+    let given = 0;
+    for (const r of open) {
+      const g = Math.min(cap(r) - r.amount, (need * Math.max(0, w(r))) / W);
+      r.amount += g;
+      given += g;
+    }
+    need -= given;
+    if (given < 0.005) break;
+  }
+  return need;
+}
+
+/** `from` lets a goal skip paydays already logged (defaults to today). */
+export function planGoal(opts: { plan: Plan; remaining: number; target: Date; today?: Date; from?: Date }): GoalPlan {
+  const today = startOfDay(opts.today ?? new Date());
+  const from = opts.from ?? today;
+  const remaining = Math.max(0, opts.remaining);
+  const rows = goalRows(opts.plan, paydaysUntil(opts.plan, opts.target, today, from));
+  const split = rows.some((r) => r.isShort) && rows.some((r) => !r.isShort);
+
+  // Tier 1: short weeks ≤ 25% of their savings slice, long weeks ≤ 100% of theirs, weighted by slice size.
+  const tier1 = (r: GoalPayday) => (r.isShort ? SHORT_WEEK_MAX_SHARE * r.savingsSlice : r.savingsSlice);
+  let left = fill(rows, remaining, (r) => Math.min(tier1(r), r.safeMax), (r) => r.savingsSlice);
+  // Tier 2: long weeks may use spare living cash above the floor (short weeks stay protected).
+  if (left > 0.005) left = fill(rows, left, (r) => (r.isShort ? Math.min(tier1(r), r.safeMax) : r.safeMax), (r) => r.safeMax);
+
+  const capacity = rows.reduce((s, r) => s + r.savingsSlice, 0);
+  const hardCap = rows.reduce((s, r) => s + r.safeMax, 0);
+  const usage = remaining <= 0 ? 0 : capacity > 0 ? remaining / capacity : Infinity;
+  const feasible = left <= 0.005;
+  let rating: Verdict = usage <= GOAL_COMFORT_MAX ? 'comfortable' : usage <= GOAL_PUSHING_MAX ? 'pushing' : 'risky';
+  if (!feasible && remaining > 0) rating = 'risky';
+
+  const avgOf = (rs: GoalPayday[]) => (rs.length ? rs.reduce((s, r) => s + r.amount, 0) / rs.length : 0);
+  return {
+    remaining,
+    target: startOfDay(opts.target),
+    paydays: rows,
+    count: rows.length,
+    average: rows.length ? remaining / rows.length : remaining,
+    capacity,
+    hardCap,
+    usage,
+    rating,
+    split,
+    shortAmount: avgOf(rows.filter((r) => r.isShort)),
+    longAmount: avgOf(rows.filter((r) => !r.isShort)),
+    feasible,
+    earliestComfortable: earliestComfortableDate(opts.plan, remaining, today, from),
+    next: rows[0] ?? null,
+  };
+}
+
+/** First payday by which the goal needs ≤ 35% of the savings slices since today. */
+export function earliestComfortableDate(plan: Plan, remaining: number, today: Date, from: Date = today): Date | null {
+  if (remaining <= 0) return startOfDay(today);
+  const rows = goalRows(plan, paydaysUntil(plan, addDays(today, 365 * 4), today, from));
+  let cum = 0;
+  for (const r of rows) {
+    cum += r.savingsSlice;
+    if (remaining <= GOAL_COMFORT_MAX * cum + 0.005) return r.date;
+  }
+  return null;
 }

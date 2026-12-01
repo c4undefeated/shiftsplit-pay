@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeNewBill, analyzePurchase, paydayAfterWeeks, weeklySavingsSlice } from '../afford';
-import { buildPlan } from '../plan';
+import { autoFloor, buildPlan } from '../plan';
 import { decodeState, encodeState, presetState, sanitize } from '../storage';
 import { sanitizePrivate } from '../private';
 
 // Alternating preset: Week A $612, Week B $868, bill set-aside $500 → $112 / $368 left.
-const alt = () => presetState('alternating');
+const alt = () => {
+  const s = presetState('alternating');
+  s.settings.floorMode = 'custom';
+  s.settings.floorWeekly = 85;
+  return s;
+};
 
 describe('new recurring bill', () => {
   it('comfortable when small on the short week', () => {
@@ -102,5 +107,46 @@ describe('privacy', () => {
     expect(p.savingsBalance).toBe(0);
     expect(p.savePct).toBe(100);
     expect(p.wishlist[0]).toMatchObject({ name: 'TV', price: 400, priority: 'medium', hasPhoto: false });
+  });
+});
+
+describe('auto living floor', () => {
+  it('35% of short-week leftover, clamped to $50 … 75%', () => {
+    expect(autoFloor(400, false)).toBe(140); // 35%
+    expect(autoFloor(100, false)).toBe(50); // min $50
+    expect(autoFloor(60, false)).toBe(45); // never above 75% of leftover
+    expect(autoFloor(-20, false)).toBe(0);
+    expect(autoFloor(400, true)).toBe(84); // −40% when food/gas is already a bill
+  });
+  it('plan uses the smallest check and switches between auto and custom', () => {
+    const s = presetState('alternating'); // short week 612 − 500 set-aside = 112 → 39.2 → $50
+    expect(s.settings.floorMode).toBe('auto');
+    let p = buildPlan(s);
+    expect(p.floor.shortLeftoverWeekly).toBeCloseTo(112);
+    expect(p.floor.active).toBe(50);
+    s.bills.push({ id: 'g', name: 'Groceries', amount: 0, frequency: 'weekly' });
+    p = buildPlan(s);
+    expect(p.floor.foodGuard).toBe(true);
+    expect(p.floor.active).toBe(30);
+    s.settings.floorMode = 'custom';
+    s.settings.floorWeekly = 120;
+    expect(buildPlan(s).floor.active).toBe(120);
+  });
+  it('every savings rule protects the floor', () => {
+    const s = presetState('biweeklySalary');
+    s.settings.floorMode = 'custom';
+    s.settings.floorWeekly = 600; // $1,200 per biweekly check
+    for (const id of ['payYourselfFirst', 'r503020', 'r702010', 'hillValley'] as const) {
+      s.strategy = id;
+      s.settings.hvCapWeekly = 100;
+      const p = buildPlan(s);
+      const a = p.currentAlloc;
+      expect(a.spend).toBeGreaterThanOrEqual(Math.min(1200, a.net - a.bills) - 0.01);
+      expect(a.bills + a.savings + a.spend + a.buffer).toBeCloseTo(a.net, 6);
+    }
+  });
+  it('old saves keep a changed floor as custom, untouched default becomes auto', () => {
+    expect(sanitize({ version: 2, settings: { floorWeekly: 85 } }).settings.floorMode).toBe('auto');
+    expect(sanitize({ version: 2, settings: { floorWeekly: 120 } }).settings.floorMode).toBe('custom');
   });
 });

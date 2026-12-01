@@ -98,8 +98,10 @@ export interface EstimateIncome {
 
 export interface StrategySettings {
   bfSavePct: number;
-  /** Minimum living cash per WEEK protected by Bills-First split. */
+  /** Custom minimum living cash per WEEK (used when floorMode = 'custom'). */
   floorWeekly: number;
+  /** 'auto' = calculated from the smallest check; 'custom' = the user's own amount. */
+  floorMode: 'auto' | 'custom';
   /** Hill & Valley weekly living cap. */
   hvCapWeekly: number;
   zbCategories: ZeroBasedCategory[];

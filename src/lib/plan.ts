@@ -187,6 +187,34 @@ export function allocate(
     }
   }
 
+  // Every percentage rule protects the minimum living floor (Bills-First and Zero-Based handle it themselves).
+  if (strategy !== 'billsFirst' && strategy !== 'zeroBased') {
+    const want = Math.min(Math.max(0, s.floorWeekly) * weeks, leftover);
+    let need = want - spend;
+    if (need > 0.005) {
+      let moved = 0;
+      const take = (tone: 'buffer' | 'savings') => {
+        for (const seg of segments) {
+          if (need <= 0.005 || seg.tone !== tone) continue;
+          const t = Math.min(seg.amount, need);
+          seg.amount -= t;
+          need -= t;
+          moved += t;
+        }
+      };
+      take('buffer');
+      take('savings');
+      const fromBuffer = Math.min(buffer, moved);
+      buffer -= fromBuffer;
+      savings -= moved - fromBuffer;
+      spend += moved;
+      if (moved > 0.005) {
+        segments.push({ label: 'Living floor top-up', amount: moved, tone: 'spend' });
+        alerts.push(`Living floor protected: moved ${money(moved)} into living cash so you keep at least ${money(want)} this check.`);
+      }
+    }
+  }
+
   if (shortfall > 0.005) alerts.unshift(`Bills need ${money(billSetAside)} but this check is only ${money(net)} — short ${money(shortfall)}.`);
 
   return { net, bills, savings, buffer, spend, unassigned, shortfall, segments, alerts };
@@ -275,6 +303,25 @@ export interface Plan {
   otPreview: (hours: number) => OtPreview;
   /** First payday on/after a date, from the real schedule (null without one). */
   paydayOnOrAfter: ((d: Date) => Date) | null;
+  strategy: StrategyId;
+  /** Minimum weekly living floor actually in force. */
+  floor: { auto: number; active: number; mode: 'auto' | 'custom'; foodGuard: boolean; shortLeftoverWeekly: number };
+  /** Strategy settings with the active floor applied (use for any allocate() call). */
+  effSettings: StrategySettings;
+}
+
+/** Bills that already cover food or fuel (so the living floor shouldn't count them twice). */
+export const FOOD_BILL = /\b(groceries|grocery|food|gas)\b/i;
+
+/**
+ * Auto floor: 35% of the cash left after bills on the smallest check (per week),
+ * at least $50 but never more than 75% of that leftover; −40% if food/gas is already a bill.
+ */
+export function autoFloor(shortLeftoverWeekly: number, foodGuard: boolean): number {
+  const L = Math.max(0, shortLeftoverWeekly);
+  let v = Math.min(Math.max(0.35 * L, 50), 0.75 * L);
+  if (foodGuard) v *= 0.6;
+  return Math.round(Math.max(0, v));
 }
 
 export interface OtPreview {
@@ -402,7 +449,17 @@ export function buildPlan(state: AppState, today: Date = new Date()): Plan {
   const cushionPerCheck = setAside - billsExact;
   const avgNet = cycle.reduce((s, c) => s + c.net, 0) / cycle.length;
 
-  const alloc = (net: number) => allocate(net, setAside, freq, state.strategy, state.settings);
+  // ---------- minimum weekly living floor (auto or custom) ----------
+  const weeksPer = WEEKS_PER_PERIOD[freq];
+  const smallestNet = Math.min(...cycle.map((c) => c.net));
+  const shortLeftoverWeekly = (smallestNet - setAside) / weeksPer;
+  const foodGuard = state.bills.some((b) => FOOD_BILL.test(b.name));
+  const auto = autoFloor(shortLeftoverWeekly, foodGuard);
+  const floorMode = state.settings.floorMode;
+  const activeFloor = floorMode === 'custom' ? Math.max(0, state.settings.floorWeekly) : auto;
+  const effSettings: StrategySettings = { ...state.settings, floorWeekly: activeFloor };
+
+  const alloc = (net: number) => allocate(net, setAside, freq, state.strategy, effSettings);
   const cycleAllocs = cycle.map((c) => alloc(c.net));
   const currentAlloc = alloc(current.net);
 
@@ -451,6 +508,9 @@ export function buildPlan(state: AppState, today: Date = new Date()): Plan {
     checkFor,
     otPreview,
     paydayOnOrAfter: schedule ? (d: Date) => paydayOnOrAfter(schedule!, d).date : null,
+    strategy: state.strategy,
+    floor: { auto, active: activeFloor, mode: floorMode, foodGuard, shortLeftoverWeekly },
+    effSettings,
   };
 }
 

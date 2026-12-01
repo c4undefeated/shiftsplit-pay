@@ -1,9 +1,11 @@
 import { useMemo } from 'react';
-import type { AppState, BillFrequency } from '../lib/types';
+import type { AppState, BillFrequency, StrategySettings } from '../lib/types';
+import { FloorField } from './FloorField';
 import type { PrivateState } from '../lib/private';
-import { analyzeNewBill, analyzePurchase, checkName, defaultCushion, type CheckImpact, type Verdict } from '../lib/afford';
+import { analyzeNewBill, analyzePurchase, checkName, defaultCushion, planGoal, type CheckImpact, type Verdict } from '../lib/afford';
 import { BILL_FREQ_LABEL, PERIOD_NOUN } from '../lib/frequency';
-import { fmtDay } from '../lib/calendar';
+import { fmtDay, fromISO } from '../lib/calendar';
+import { FundingToggle, GoalPanel, TargetDatePicker } from './GoalPlanner';
 import { money, pct, type Plan } from '../lib/plan';
 import { Card, Field, MoneyField, NumberInput, SectionTitle, Select, Slider } from './ui';
 import { masked, PrivateBalanceField } from './PrivateBalance';
@@ -21,15 +23,15 @@ export function AffordSection({
   plan,
   priv,
   setPriv,
-  setFloor,
+  setSettings,
   onSaveWish,
 }: {
   state: AppState;
   plan: Plan;
   priv: PrivateState;
   setPriv: (p: Partial<PrivateState>) => void;
-  setFloor: (n: number) => void;
-  onSaveWish: (name: string, price: number) => void;
+  setSettings: (p: Partial<StrategySettings>) => void;
+  onSaveWish: (d: WishDraft) => void;
 }) {
   const tab = priv.affordTab;
   return (
@@ -56,7 +58,7 @@ export function AffordSection({
         ))}
       </div>
       {tab === 'bill' ? (
-        <NewBillTab state={state} plan={plan} priv={priv} setPriv={setPriv} setFloor={setFloor} />
+        <NewBillTab state={state} plan={plan} priv={priv} setPriv={setPriv} setSettings={setSettings} />
       ) : (
         <PurchaseTab plan={plan} priv={priv} setPriv={setPriv} onSaveWish={onSaveWish} />
       )}
@@ -66,7 +68,7 @@ export function AffordSection({
 
 // ---------------- Sub-tab A ----------------
 
-function NewBillTab({ state, plan, priv, setPriv, setFloor }: { state: AppState; plan: Plan; priv: PrivateState; setPriv: (p: Partial<PrivateState>) => void; setFloor: (n: number) => void }) {
+function NewBillTab({ state, plan, priv, setPriv, setSettings }: { state: AppState; plan: Plan; priv: PrivateState; setPriv: (p: Partial<PrivateState>) => void; setSettings: (p: Partial<StrategySettings>) => void }) {
   const nb = priv.newBill;
   const set = (p: Partial<PrivateState['newBill']>) => setPriv({ newBill: { ...nb, ...p } });
   const a = useMemo(() => analyzeNewBill(state, plan, nb.amount, nb.frequency), [state, plan, nb.amount, nb.frequency]);
@@ -97,7 +99,7 @@ function NewBillTab({ state, plan, priv, setPriv, setFloor }: { state: AppState;
       </div>
 
       <div className="grid grid-cols-2 gap-3">
-        <MoneyField label="Minimum Living Cash Floor" suffix="/wk" value={state.settings.floorWeekly} onChange={(x) => setFloor(x ?? 0)} hint="Gas & food money you won't go below. Shared with Bills-First." />
+        <FloorField plan={plan} setSettings={setSettings} />
         <div className="rounded-xl bg-slate-950/50 p-3 ring-1 ring-slate-800">
           <div className="text-xs text-slate-400">Weekly Impact</div>
           <div className="text-xl font-bold tabular-nums text-white">{money(a.weekly)}<span className="text-sm font-normal text-slate-400">/wk</span></div>
@@ -222,43 +224,88 @@ function SplitCompare({ row, newPer, name, multi }: { row: CheckImpact; newPer: 
 
 // ---------------- Sub-tab B ----------------
 
-function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: PrivateState; setPriv: (p: Partial<PrivateState>) => void; onSaveWish: (name: string, price: number) => void }) {
+export interface WishDraft {
+  name: string;
+  price: number;
+  saved: number;
+  targetDate: string | null;
+}
+
+function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: PrivateState; setPriv: (p: Partial<PrivateState>) => void; onSaveWish: (d: WishDraft) => void }) {
   const pu = priv.purchase;
   const set = (p: Partial<PrivateState['purchase']>) => setPriv({ purchase: { ...pu, ...p } });
   const hide = priv.hideBalance;
+  const fresh = priv.fundingMode === 'fresh';
   const defCushion = defaultCushion(plan);
   const cushion = pu.cushion ?? defCushion;
-  const r = analyzePurchase({ balance: priv.savingsBalance, price: pu.price, cushion, plan, savePct: priv.savePct });
+  // Save Fresh measures progress from what's set aside for this item only (main savings untouched).
+  const r = fresh
+    ? analyzePurchase({ balance: pu.alreadySaved, price: pu.price, cushion: 0, plan, savePct: priv.savePct })
+    : analyzePurchase({ balance: priv.savingsBalance, price: pu.price, cushion, plan, savePct: priv.savePct });
+  const remaining = r.needed;
+  const goal = useMemo(
+    () => (pu.targetDate && remaining > 0 ? planGoal({ plan, remaining, target: fromISO(pu.targetDate) }) : null),
+    [plan, remaining, pu.targetDate],
+  );
   const item = pu.name.trim() || 'this item';
   const inWishlist = priv.wishlist.some((w) => w.name.trim().toLowerCase() === pu.name.trim().toLowerCase() && Math.abs(w.price - pu.price) < 0.01);
 
   return (
     <div className="space-y-4">
-      <PrivateBalanceField value={priv.savingsBalance} onChange={(savingsBalance) => setPriv({ savingsBalance })} hidden={hide} onToggle={() => setPriv({ hideBalance: !hide })} />
+      <FundingToggle value={priv.fundingMode} onChange={(fundingMode) => setPriv({ fundingMode })} />
+      {!fresh && <PrivateBalanceField value={priv.savingsBalance} onChange={(savingsBalance) => setPriv({ savingsBalance })} hidden={hide} onToggle={() => setPriv({ hideBalance: !hide })} />}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_8rem_10rem]">
-<div className="col-span-2 sm:col-span-1">
-        <Field label="Item Name">
-          <input
-            aria-label="Item name"
-            value={pu.name}
-            maxLength={60}
-            placeholder="e.g. New laptop"
-            onChange={(e) => set({ name: e.target.value })}
-            className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
-          />
-        </Field>
+        <div className="col-span-2 sm:col-span-1">
+          <Field label="Item Name">
+            <input
+              aria-label="Item name"
+              value={pu.name}
+              maxLength={60}
+              placeholder="e.g. New laptop"
+              onChange={(e) => set({ name: e.target.value })}
+              className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+            />
+          </Field>
         </div>
         <MoneyField label="Item Price" value={pu.price} onChange={(x) => set({ price: x ?? 0 })} />
-        <Field label="Safety Cushion to Keep" hint={pu.cushion === null ? `Default: 1 week of bills` : <button type="button" className="text-sky-300 hover:underline" onClick={() => set({ cushion: null })}>Reset to 1 week of bills ({money(defCushion, true)})</button>}>
-          <NumberInput ariaLabel="Minimum safety cushion" prefix="$" nullable placeholder={defCushion.toFixed(0)} value={pu.cushion} onChange={(x) => set({ cushion: x })} />
-        </Field>
+        {fresh ? (
+          <MoneyField label="Already Set Aside for This Item" value={pu.alreadySaved} onChange={(x) => set({ alreadySaved: Math.max(0, x ?? 0) })} hint="Optional · separate from your main savings" />
+        ) : (
+          <Field label="Safety Cushion to Keep" hint={pu.cushion === null ? `Default: 1 week of bills` : <button type="button" className="text-sky-300 hover:underline" onClick={() => set({ cushion: null })}>Reset to 1 week of bills ({money(defCushion, true)})</button>}>
+            <NumberInput ariaLabel="Minimum safety cushion" prefix="$" nullable placeholder={defCushion.toFixed(0)} value={pu.cushion} onChange={(x) => set({ cushion: x })} />
+          </Field>
+        )}
       </div>
 
       {r.status === 'empty' ? (
         <p className="rounded-xl border border-dashed border-slate-700 p-5 text-center text-sm text-slate-500">Enter an item price to check it.</p>
       ) : (
         <>
-          {r.status === 'buyNow' && (
+          {fresh && (
+            <div role="status" className={`rounded-2xl p-4 ring-1 ${remaining <= 0 ? 'bg-emerald-500/10 ring-emerald-500/40' : 'bg-slate-950/50 ring-slate-800'}`}>
+              {remaining <= 0 ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1 text-sm font-bold text-slate-950">✓ Fully funded — buy it!</span>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="text-slate-300">
+                      Saving fresh for {item} — your main savings stays untouched.
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-800">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${r.pctFunded * 100}%` }} />
+                  </div>
+                  <div className="mt-1 flex justify-between text-xs text-slate-400">
+                    <span>{money(pu.alreadySaved)} set aside · {Math.round(r.pctFunded * 100)}%</span>
+                    <span>
+                      Still needed: <strong className="text-white">{money(remaining)}</strong>
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+          {!fresh && r.status === 'buyNow' && (
             <div role="status" className="rounded-2xl bg-emerald-500/10 p-4 ring-1 ring-emerald-500/40">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-3 py-1 text-sm font-bold text-slate-950">✓ Affordable now</span>
               <p className="mt-2 text-sm text-slate-300">
@@ -267,7 +314,7 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
               </p>
             </div>
           )}
-          {r.status === 'dipsCushion' && (
+          {!fresh && r.status === 'dipsCushion' && (
             <div role="status" className="rounded-2xl bg-amber-500/10 p-4 ring-1 ring-amber-500/40">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-1 text-sm font-bold text-slate-950">! Possible, but drains your buffer</span>
               <p className="mt-2 text-sm text-slate-300">
@@ -276,7 +323,7 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
               </p>
             </div>
           )}
-          {r.status === 'notYet' && (
+          {!fresh && r.status === 'notYet' && (
             <div role="status" className="rounded-2xl bg-rose-500/10 p-4 ring-1 ring-rose-500/40">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500 px-3 py-1 text-sm font-bold text-white">✕ Not yet</span>
               <p className="mt-2 text-sm text-slate-300">
@@ -285,18 +332,27 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
             </div>
           )}
 
-          {r.status !== 'buyNow' && <SavePlan hide={hide} plan={plan} priv={priv} setPriv={setPriv} needed={r.needed} safeWeekly={r.safeWeekly} weeklySavings={r.weeklySavings} weeks={r.weeks} target={r.targetDate} />}
+          {remaining > 0 && (
+            <>
+              <TargetDatePicker plan={plan} value={pu.targetDate} onChange={(targetDate) => set({ targetDate })} />
+              {goal ? (
+                <GoalPanel g={goal} plan={plan} onPickDate={(targetDate) => set({ targetDate })} />
+              ) : (
+                <SavePlan hide={hide && !fresh} plan={plan} priv={priv} setPriv={setPriv} needed={r.needed} safeWeekly={r.safeWeekly} weeklySavings={r.weeklySavings} weeks={r.weeks} target={r.targetDate} />
+              )}
+            </>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={inWishlist}
-              onClick={() => onSaveWish(pu.name.trim() || 'Wishlist item', pu.price)}
-              className="rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-400 disabled:cursor-default disabled:bg-slate-800 disabled:text-slate-400"
+              onClick={() => onSaveWish({ name: pu.name.trim() || 'Wishlist item', price: pu.price, saved: fresh ? pu.alreadySaved : 0, targetDate: pu.targetDate })}
+              className="min-h-[44px] rounded-xl bg-violet-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-violet-400 disabled:cursor-default disabled:bg-slate-800 disabled:text-slate-400"
             >
               {inWishlist ? '✓ In your wishlist' : '♡ Save to My Wishlist'}
             </button>
-            <span className="text-xs text-slate-500">Saved privately on this device.</span>
+            <span className="text-xs text-slate-500">Saved privately on this device{pu.targetDate ? ' with your target date' : ''}.</span>
           </div>
         </>
       )}
