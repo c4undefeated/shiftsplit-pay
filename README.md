@@ -16,6 +16,11 @@ No backend, no accounts, no paid APIs — everything runs in the browser.
 - **Mixed-frequency bill builder**: weekly / biweekly / semi-monthly / monthly / yearly bills normalized to an exact per-paycheck set-aside, plus a rounded "cushion" override showing the buffer built per month and year.
 - **Savings strategies** with an automatic "Best Plan For Your Numbers" recommendation: Bills-First Leftover Split (with living-cash floor), Hill & Valley baseline, 50/30/20, 60/20/20, 70/20/10, 80/20 Pay Yourself First, and a Zero-Based allocator.
 - **Payday Action Plan** checklist with a daily safe-to-spend budget, a **4-week cash-flow** view (alternating A/B aware), annual projections and an allocation donut.
+- **Can I Afford This?**
+  - *New Recurring Bill*: weekly impact, a Comfortable / Pushing It / Over Budget verdict tested against every check in your cycle (short and long weeks) and your minimum living floor, the exact monthly/weekly reduction needed to make it comfortable, and a before/after split.
+  - *One-Time Purchase*: buy-now vs. dips-your-cushion vs. not-yet, with a safe weekly save plan (10–100% of your weekly savings slice), weeks to go and a target payday.
+- **My Private Wishlist**: camera or photo-library images compressed on-device (600px, JPEG 0.75) into IndexedDB, price, priority, % funded bar, safe weekly save and ready-in estimate per item, and one-tap "Check Affordability".
+- **Privacy**: savings balance, wishlist and photos are stored only on the device (separate localStorage key + IndexedDB), with a show/hide eye toggle, and are never included in sync links or JSON exports.
 - **Persistence & sync**: auto-saves to `localStorage`; **Copy Sync Link** puts the whole setup into a compressed `#state=` URL to open on another device; JSON export/import; reset.
 - Sample presets: Alternating Shift Worker, Swing Shift (2-2-3), Hourly Overtime Worker, Biweekly Salaried.
 - Saved data and sync links from earlier versions are migrated automatically.
