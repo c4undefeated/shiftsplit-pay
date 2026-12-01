@@ -175,15 +175,15 @@ function ZeroBasedEditor({ settings, setSettings, plan }: { settings: StrategySe
               aria-label="Category name"
               value={c.name}
               onChange={(e) => set(cats.map((x) => (x.id === c.id ? { ...x, name: e.target.value } : x)))}
-              className="min-w-0 rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-sm text-white outline-none focus:border-sky-500"
+              className="min-w-0 rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-base text-white outline-none focus:border-sky-500"
             />
             <NumberInput ariaLabel={`${c.name} amount`} prefix="$" value={c.amount} onChange={(v) => set(cats.map((x) => (x.id === c.id ? { ...x, amount: v ?? 0 } : x)))} />
-            <button type="button" aria-label={`Remove ${c.name}`} onClick={() => set(cats.filter((x) => x.id !== c.id))} className="rounded-lg px-2 text-slate-500 hover:text-rose-300 sm:order-last">
+            <button type="button" aria-label={`Remove ${c.name}`} onClick={() => set(cats.filter((x) => x.id !== c.id))} className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:text-rose-300 sm:order-last">
               ✕
             </button>
             <Select
               ariaLabel={`${c.name} type`}
-              className="col-span-3 !py-2 text-sm sm:col-span-1"
+              className="col-span-3 !py-2 sm:col-span-1"
               value={c.kind}
               onChange={(kind) => set(cats.map((x) => (x.id === c.id ? { ...x, kind } : x)))}
               options={[

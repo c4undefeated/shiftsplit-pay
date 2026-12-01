@@ -98,13 +98,13 @@ export function BillsSection({
                   aria-label="Bill name"
                   value={b.name}
                   onChange={(e) => update(b.id, { name: e.target.value })}
-                  className="min-w-0 rounded-lg bg-transparent px-2 py-1.5 text-sm font-medium text-white outline-none focus:bg-slate-900 focus:ring-1 focus:ring-slate-700"
+                  className="min-w-0 rounded-lg bg-transparent px-2 py-1.5 text-base font-medium text-white outline-none focus:bg-slate-900 focus:ring-1 focus:ring-slate-700"
                 />
-                <button type="button" aria-label={`Remove ${b.name}`} onClick={() => remove(b.id)} className="rounded-lg px-2 py-1 text-slate-500 hover:bg-rose-500/10 hover:text-rose-300 sm:order-last">
+                <button type="button" aria-label={`Remove ${b.name}`} onClick={() => remove(b.id)} className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-500 hover:bg-rose-500/10 hover:text-rose-300 sm:order-last">
                   ✕
                 </button>
                 <NumberInput ariaLabel={`${b.name} amount`} prefix="$" value={b.amount} onChange={(v) => update(b.id, { amount: v ?? 0 })} className="!rounded-lg" />
-                <Select ariaLabel={`${b.name} frequency`} value={b.frequency} onChange={(frequency) => update(b.id, { frequency })} options={FREQS.map((f) => ({ value: f, label: BILL_FREQ_LABEL[f] }))} className="!rounded-lg !py-2 text-sm" />
+                <Select ariaLabel={`${b.name} frequency`} value={b.frequency} onChange={(frequency) => update(b.id, { frequency })} options={FREQS.map((f) => ({ value: f, label: BILL_FREQ_LABEL[f] }))} className="!rounded-lg !py-2" />
                 <div className="col-span-2 text-right text-sm tabular-nums sm:col-span-1">
                   <span className="font-semibold text-amber-300">{money(per)}</span>
                   <span className="text-xs text-slate-500">/{noun}</span>

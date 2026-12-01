@@ -122,7 +122,7 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
                     maxLength={40}
                     placeholder={w === 'A' ? 'Week A (Shorter)' : 'Week B (Longer)'}
                     onChange={(e) => setKnown(w === 'A' ? { labelA: e.target.value } : { labelB: e.target.value })}
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
                   />
                 </Field>
                 <NumberInput ariaLabel={`${w === 'A' ? k.labelA || 'Week A' : k.labelB || 'Week B'} take-home`} prefix="$" value={w === 'A' ? k.amountA : k.amountB} onChange={(v) => setKnown(w === 'A' ? { amountA: v ?? 0 } : { amountB: v ?? 0 })} />

@@ -77,6 +77,7 @@ function NewBillTab({ state, plan, priv, setPriv, setFloor }: { state: AppState;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_8rem_9rem]">
+        <div className="col-span-2 sm:col-span-1">
         <Field label="Bill / Payment Name">
           <input
             aria-label="Bill or payment name"
@@ -84,9 +85,10 @@ function NewBillTab({ state, plan, priv, setPriv, setFloor }: { state: AppState;
             maxLength={60}
             placeholder="e.g. New Car Note"
             onChange={(e) => set({ name: e.target.value })}
-            className="col-span-2 w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+            className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
           />
         </Field>
+        </div>
         <MoneyField label="Amount" value={nb.amount} onChange={(x) => set({ amount: x ?? 0 })} />
         <Field label="Frequency">
           <Select ariaLabel="New bill frequency" value={nb.frequency} onChange={(frequency) => set({ frequency })} options={FREQS.map((f) => ({ value: f, label: BILL_FREQ_LABEL[f] }))} />
@@ -233,6 +235,7 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
     <div className="space-y-4">
       <PrivateBalanceField value={priv.savingsBalance} onChange={(savingsBalance) => setPriv({ savingsBalance })} hidden={hide} onToggle={() => setPriv({ hideBalance: !hide })} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_8rem_10rem]">
+<div className="col-span-2 sm:col-span-1">
         <Field label="Item Name">
           <input
             aria-label="Item name"
@@ -243,6 +246,7 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
             className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2.5 text-base text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
           />
         </Field>
+        </div>
         <MoneyField label="Item Price" value={pu.price} onChange={(x) => set({ price: x ?? 0 })} />
         <Field label="Safety Cushion to Keep" hint={pu.cushion === null ? `Default: 1 week of bills` : <button type="button" className="text-sky-300 hover:underline" onClick={() => set({ cushion: null })}>Reset to 1 week of bills ({money(defCushion, true)})</button>}>
           <NumberInput ariaLabel="Minimum safety cushion" prefix="$" nullable placeholder={defCushion.toFixed(0)} value={pu.cushion} onChange={(x) => set({ cushion: x })} />

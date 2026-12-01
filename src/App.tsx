@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppState, EstimateIncome, KnownIncome, StrategySettings } from './lib/types';
-import { buildPlan, money } from './lib/plan';
+import { buildPlan } from './lib/plan';
 import { clearHash, defaultState, loadLocal, presetState, readHashState, saveLocal } from './lib/storage';
 import { Header } from './components/Header';
 import { IncomeSection } from './components/IncomeSection';
@@ -12,6 +12,9 @@ import { AffordSection } from './components/AffordSection';
 import { WishlistSection } from './components/WishlistSection';
 import { clearPhotos, clearPrivate, defaultPrivate, loadPrivate, savePrivate, type PrivateState } from './lib/private';
 import { uid } from './lib/storage';
+import { useInstall } from './lib/pwa';
+import { InstallBanner, InstallSheet } from './components/InstallPrompt';
+import { MobileNav } from './components/MobileNav';
 
 function initialState(): { state: AppState; fromLink: boolean } {
   const fromHash = readHashState();
@@ -52,6 +55,16 @@ export default function App() {
   );
   const scrollTo = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
 
+  // PWA install banner / instructions sheet.
+  const install = useInstall();
+  const [installSheet, setInstallSheet] = useState(false);
+  const showBanner = !install.standalone && !install.dismissed && (install.platform !== 'other' || install.canPrompt);
+  const onInstalled = () => {
+    setInstallSheet(false);
+    install.dismiss();
+    notify('ShiftSplit installed — open it from your Home Screen.');
+  };
+
   // Load a sync link pasted into an already-open tab.
   useEffect(() => {
     const onHash = () => {
@@ -73,12 +86,16 @@ export default function App() {
   const setSettings = (p: Partial<StrategySettings>) => setState((s) => ({ ...s, settings: { ...s.settings, ...p } }));
 
   return (
-    <div className="min-h-screen pb-24 lg:pb-0">
+    <div className="min-h-screen pb-[calc(8.75rem+env(safe-area-inset-bottom))] lg:pb-0">
+      {/* Solid strip behind the iOS status bar (black-translucent) so content never scrolls under the clock. */}
+      <div aria-hidden className="fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top)] bg-[#090d16]/95 backdrop-blur" />
       <Header
         state={state}
         notify={notify}
         onReplace={setState}
         wishCount={priv.wishlist.length}
+        showInstall={!install.standalone}
+        onInstallClick={() => setInstallSheet(true)}
         onReset={() => {
           setState(defaultState());
           setPrivState(defaultPrivate());
@@ -93,6 +110,11 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-7xl px-4 py-5">
+        {showBanner && (
+          <div className="mb-5">
+            <InstallBanner api={install} onDismiss={install.dismiss} onInstalled={onInstalled} />
+          </div>
+        )}
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_400px]">
           <div className="space-y-5">
             <IncomeSection
@@ -173,29 +195,14 @@ export default function App() {
         </p>
       </footer>
 
-      {/* Mobile sticky summary */}
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-800 bg-slate-950/95 px-4 py-2.5 backdrop-blur lg:hidden" style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}>
-        <a href="#payday" className="mx-auto grid max-w-md grid-cols-3 gap-2 text-center">
-          <MiniStat label="Bills" value={money(plan.currentAlloc.bills, true)} color="text-amber-300" />
-          <MiniStat label="Save" value={money(plan.currentAlloc.savings + plan.currentAlloc.buffer, true)} color="text-emerald-300" />
-          <MiniStat label="Spend" value={money(plan.currentAlloc.spend, true)} color="text-sky-300" />
-        </a>
-      </div>
+      <MobileNav plan={plan} />
+      <InstallSheet api={install} open={installSheet} onClose={() => setInstallSheet(false)} onInstalled={onInstalled} />
 
       {toast && (
-        <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-20 z-40 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-slate-800 px-4 py-2.5 text-sm text-white shadow-2xl ring-1 ring-slate-600 lg:bottom-6">
+        <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-[calc(8.5rem+env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-slate-800 px-4 py-2.5 text-sm text-white shadow-2xl ring-1 ring-slate-600 lg:bottom-6">
           {toast}
         </div>
       )}
-    </div>
-  );
-}
-
-function MiniStat({ label, value, color }: { label: string; value: string; color: string }) {
-  return (
-    <div>
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
-      <div className={`text-base font-bold tabular-nums ${color}`}>{value}</div>
     </div>
   );
 }
