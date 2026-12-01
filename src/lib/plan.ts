@@ -1,0 +1,423 @@
+import type { AppState, PayFrequency, StrategyId, StrategySettings } from './types';
+import { billMonthly, billPerPaycheck, DAYS_PER_PERIOD, PERIODS_PER_YEAR, scheduleToFrequency, WEEKS_PER_PERIOD } from './frequency';
+import { estimatePaycheck, type PaystubResult } from './tax/engine';
+
+export interface StrategyMeta {
+  id: StrategyId;
+  name: string;
+  short: string;
+  blurb: string;
+}
+
+export const STRATEGIES: StrategyMeta[] = [
+  { id: 'billsFirst', name: 'Bills-First Leftover Split', short: 'Bills-First', blurb: 'Lock in bills first, then split what is left into Save % / Live %, with an optional living-cash floor for short weeks.' },
+  { id: 'hillValley', name: 'Baseline-Plus-Surplus (Hill & Valley)', short: 'Hill & Valley', blurb: 'Same living money every week. Big weeks sweep 100% of the surplus into savings.' },
+  { id: 'r503020', name: 'Classic 50 / 30 / 20', short: '50/30/20', blurb: '50% needs (bills live here), 30% wants, 20% savings.' },
+  { id: 'r602020', name: '60 / 20 / 20 Rule', short: '60/20/20', blurb: 'For high-overhead solo living: 60% needs, 20% wants, 20% savings.' },
+  { id: 'r702010', name: '70 / 20 / 10 Rule', short: '70/20/10', blurb: '70% living (incl. bills), 20% savings, 10% debt payoff or emergency buffer.' },
+  { id: 'payYourselfFirst', name: '80 / 20 Pay Yourself First', short: '80/20', blurb: '20% goes to savings the moment you are paid; bills and life come out of the other 80%.' },
+  { id: 'zeroBased', name: 'Zero-Based Custom Allocator', short: 'Zero-Based', blurb: 'Give every dollar a job until Unassigned Cash = $0.00.' },
+];
+
+export const STRATEGY_BY_ID = Object.fromEntries(STRATEGIES.map((s) => [s.id, s])) as Record<StrategyId, StrategyMeta>;
+
+export interface Segment {
+  label: string;
+  amount: number;
+  tone: 'bills' | 'savings' | 'spend' | 'buffer' | 'muted';
+}
+
+export interface Allocation {
+  net: number;
+  bills: number;
+  savings: number;
+  buffer: number;
+  spend: number;
+  unassigned: number;
+  /** Amount by which bills exceed this check (0 if covered). */
+  shortfall: number;
+  segments: Segment[];
+  alerts: string[];
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export function allocate(
+  net: number,
+  billSetAside: number,
+  freq: PayFrequency,
+  strategy: StrategyId,
+  s: StrategySettings,
+): Allocation {
+  net = Math.max(0, net);
+  const weeks = WEEKS_PER_PERIOD[freq];
+  const bills = Math.min(billSetAside, net);
+  const shortfall = Math.max(0, billSetAside - net);
+  const leftover = Math.max(0, net - billSetAside);
+  const alerts: string[] = [];
+  let savings = 0;
+  let buffer = 0;
+  let spend = 0;
+  let unassigned = 0;
+  let segments: Segment[] = [];
+
+  const ruleSplit = (needsPct: number, wantsPct: number, savePct: number, needsLabel = 'Needs') => {
+    const needs = net * needsPct;
+    const wants = net * wantsPct;
+    let save = net * savePct;
+    let otherNeeds = needs - bills;
+    let w = wants;
+    if (otherNeeds < 0) {
+      alerts.push(
+        `Fixed bills take ${pct(billSetAside / Math.max(net, 1))} of this check — over the ${Math.round(needsPct * 100)}% ${needsLabel.toLowerCase()} target. Wants were trimmed to cover them.`,
+      );
+      w += otherNeeds; // trim wants first
+      otherNeeds = 0;
+      if (w < 0) {
+        save += w; // then savings
+        w = 0;
+        if (save < 0) save = 0;
+      }
+    }
+    return { needs, otherNeeds, wants: w, save };
+  };
+
+  switch (strategy) {
+    case 'billsFirst': {
+      const savePct = clamp(s.bfSavePct, 0, 100) / 100;
+      const floor = Math.max(0, s.floorWeekly) * weeks;
+      let live = leftover * (1 - savePct);
+      if (floor > 0 && live < floor) {
+        const protectedLive = Math.min(leftover, floor);
+        if (protectedLive > live) alerts.push(`Living-cash floor kicked in: protected ${money(protectedLive)} for gas & food this check.`);
+        live = protectedLive;
+      }
+      spend = live;
+      savings = leftover - live;
+      segments = [
+        { label: 'Bills', amount: bills, tone: 'bills' },
+        { label: `Save ${Math.round(savePct * 100)}%`, amount: savings, tone: 'savings' },
+        { label: `Live ${100 - Math.round(savePct * 100)}%`, amount: spend, tone: 'spend' },
+      ];
+      break;
+    }
+    case 'hillValley': {
+      const cap = Math.max(0, s.hvCapWeekly) * weeks;
+      spend = Math.min(leftover, cap);
+      savings = leftover - spend;
+      if (leftover < cap) alerts.push(`Valley week: only ${money(leftover)} left after bills, ${money(cap - leftover)} under your baseline.`);
+      segments = [
+        { label: 'Bills', amount: bills, tone: 'bills' },
+        { label: 'Baseline living', amount: spend, tone: 'spend' },
+        { label: 'Surplus → savings', amount: savings, tone: 'savings' },
+      ];
+      break;
+    }
+    case 'r503020':
+    case 'r602020': {
+      const [n, w, sv] = strategy === 'r503020' ? [0.5, 0.3, 0.2] : [0.6, 0.2, 0.2];
+      const split = ruleSplit(n, w, sv);
+      savings = Math.min(split.save, leftover);
+      spend = Math.max(0, leftover - savings);
+      segments = [
+        { label: `Needs ${n * 100}% (bills)`, amount: bills, tone: 'bills' },
+        { label: 'Needs (groceries, gas)', amount: Math.min(split.otherNeeds, spend), tone: 'spend' },
+        { label: `Wants ${w * 100}%`, amount: Math.max(0, spend - Math.min(split.otherNeeds, spend)), tone: 'spend' },
+        { label: `Savings ${sv * 100}%`, amount: savings, tone: 'savings' },
+      ];
+      break;
+    }
+    case 'r702010': {
+      const living = net * 0.7;
+      let save = net * 0.2;
+      let debt = net * 0.1;
+      let otherLiving = living - bills;
+      if (otherLiving < 0) {
+        alerts.push(`Bills are ${pct(billSetAside / Math.max(net, 1))} of this check — above the 70% living target. Debt/buffer then savings were reduced.`);
+        debt += otherLiving;
+        otherLiving = 0;
+        if (debt < 0) {
+          save += debt;
+          debt = 0;
+        }
+        save = Math.max(0, save);
+      }
+      savings = Math.min(save, leftover);
+      buffer = Math.min(debt, leftover - savings);
+      spend = Math.max(0, leftover - savings - buffer);
+      segments = [
+        { label: 'Bills', amount: bills, tone: 'bills' },
+        { label: 'Living 70% (rest)', amount: spend, tone: 'spend' },
+        { label: 'Savings 20%', amount: savings, tone: 'savings' },
+        { label: 'Debt / Emergency 10%', amount: buffer, tone: 'buffer' },
+      ];
+      break;
+    }
+    case 'payYourselfFirst': {
+      savings = net * 0.2;
+      const rest = net - savings;
+      if (billSetAside > rest) {
+        alerts.push(`Bills (${money(billSetAside)}) exceed the 80% left after saving. Savings reduced to cover bills.`);
+        savings = Math.max(0, net - billSetAside);
+      }
+      spend = Math.max(0, net - savings - bills);
+      segments = [
+        { label: 'Savings 20% (first!)', amount: savings, tone: 'savings' },
+        { label: 'Bills', amount: bills, tone: 'bills' },
+        { label: 'Living (80% rest)', amount: spend, tone: 'spend' },
+      ];
+      break;
+    }
+    case 'zeroBased': {
+      let remaining = leftover;
+      segments = [{ label: 'Bills', amount: bills, tone: 'bills' }];
+      for (const c of s.zbCategories) {
+        const amt = Math.max(0, c.amount);
+        if (c.kind === 'savings') savings += amt;
+        else if (c.kind === 'buffer') buffer += amt;
+        else spend += amt;
+        remaining -= amt;
+        segments.push({ label: c.name || 'Untitled', amount: amt, tone: c.kind === 'savings' ? 'savings' : c.kind === 'buffer' ? 'buffer' : 'spend' });
+      }
+      unassigned = remaining;
+      if (r2(remaining) < 0) alerts.push(`Over-assigned by ${money(-remaining)} — trim a category.`);
+      else if (r2(remaining) > 0) segments.push({ label: 'Unassigned', amount: remaining, tone: 'muted' });
+      break;
+    }
+  }
+
+  if (shortfall > 0.005) alerts.unshift(`Bills need ${money(billSetAside)} but this check is only ${money(net)} — short ${money(shortfall)}.`);
+
+  return { net, bills, savings, buffer, spend, unassigned, shortfall, segments, alerts };
+}
+
+// ---------- derived plan ----------
+
+export interface CheckSpec {
+  key: string;
+  label: string;
+  net: number;
+}
+
+export interface Plan {
+  freq: PayFrequency;
+  periods: number;
+  alternating: boolean;
+  paystub: PaystubResult | null;
+  /** Recurring cycle of checks (2 for alternating, 1 otherwise). */
+  cycle: CheckSpec[];
+  current: CheckSpec;
+  avgNet: number;
+  billsExact: number;
+  billsMonthly: number;
+  setAside: number;
+  cushionPerCheck: number;
+  cushionMonthly: number;
+  cushionYearly: number;
+  billRatio: number;
+  volatile: boolean;
+  currentAlloc: Allocation;
+  cycleAllocs: Allocation[];
+  dailyBudget: number;
+  daysPerPeriod: number;
+  annual: { net: number; bills: number; savings: number; buffer: number; spend: number };
+  monthly: { net: number; bills: number; savings: number; buffer: number; spend: number };
+  annualTax: number;
+}
+
+export function buildPlan(state: AppState): Plan {
+  let freq: PayFrequency;
+  let cycle: CheckSpec[];
+  let current: CheckSpec;
+  let paystub: PaystubResult | null = null;
+  let alternating = false;
+  let volatile = false;
+
+  if (state.incomeMode === 'known') {
+    const k = state.known;
+    freq = scheduleToFrequency(k.schedule);
+    const extra = Math.max(0, k.extra);
+    if (k.schedule === 'alternating') {
+      alternating = true;
+      cycle = [
+        { key: 'A', label: k.labelA || 'Week A', net: Math.max(0, k.amountA) + extra },
+        { key: 'B', label: k.labelB || 'Week B', net: Math.max(0, k.amountB) + extra },
+      ];
+      const hi = Math.max(cycle[0].net, cycle[1].net);
+      const lo = Math.min(cycle[0].net, cycle[1].net);
+      volatile = hi > 0 && (hi - lo) / hi > 0.1;
+      current = cycle[k.currentWeek === 'B' ? 1 : 0];
+    } else {
+      cycle = [{ key: 'N', label: 'Paycheck', net: Math.max(0, k.amount) + extra }];
+      current = cycle[0];
+    }
+    if (k.override !== null && k.override > 0) {
+      current = { key: 'override', label: 'This check (override)', net: k.override + extra };
+      volatile = true;
+    }
+  } else {
+    const e = state.estimate;
+    freq = e.frequency;
+    paystub = estimatePaycheck(e);
+    const net = paystub.net + Math.max(0, e.extra);
+    cycle = [{ key: 'N', label: 'Paycheck', net }];
+    current = cycle[0];
+    volatile = e.payType === 'hourly' && e.otHours > 0;
+  }
+
+  const periods = PERIODS_PER_YEAR[freq];
+  const billsExact = state.bills.reduce((sum, b) => sum + billPerPaycheck(b.amount, b.frequency, freq), 0);
+  const billsMonthly = state.bills.reduce((sum, b) => sum + billMonthly(b.amount, b.frequency), 0);
+  const setAside = state.cushion !== null && state.cushion > 0 ? state.cushion : billsExact;
+  const cushionPerCheck = setAside - billsExact;
+  const avgNet = cycle.reduce((s, c) => s + c.net, 0) / cycle.length;
+
+  const alloc = (net: number) => allocate(net, setAside, freq, state.strategy, state.settings);
+  const cycleAllocs = cycle.map((c) => alloc(c.net));
+  const currentAlloc = alloc(current.net);
+
+  const perCycle = periods / cycle.length;
+  const sumKey = (k: 'net' | 'bills' | 'savings' | 'buffer' | 'spend') => cycleAllocs.reduce((s, a) => s + a[k], 0) * perCycle;
+  const annual = { net: sumKey('net'), bills: sumKey('bills'), savings: sumKey('savings'), buffer: sumKey('buffer'), spend: sumKey('spend') };
+  const monthly = {
+    net: annual.net / 12,
+    bills: annual.bills / 12,
+    savings: annual.savings / 12,
+    buffer: annual.buffer / 12,
+    spend: annual.spend / 12,
+  };
+
+  const daysPerPeriod = DAYS_PER_PERIOD[freq];
+  return {
+    freq,
+    periods,
+    alternating,
+    paystub,
+    cycle,
+    current,
+    avgNet,
+    billsExact,
+    billsMonthly,
+    setAside,
+    cushionPerCheck,
+    cushionMonthly: (cushionPerCheck * periods) / 12,
+    cushionYearly: cushionPerCheck * periods,
+    billRatio: avgNet > 0 ? setAside / avgNet : setAside > 0 ? Infinity : 0,
+    volatile,
+    currentAlloc,
+    cycleAllocs,
+    dailyBudget: currentAlloc.spend / daysPerPeriod,
+    daysPerPeriod,
+    annual,
+    monthly,
+    annualTax: paystub ? paystub.totalTax * paystub.periods : 0,
+  };
+}
+
+// ---------- recommendation ----------
+
+export interface Recommendation {
+  id: StrategyId;
+  headline: string;
+  reason: string;
+  alternative?: StrategyId;
+}
+
+export function recommend(plan: Plan): Recommendation {
+  const ratio = plan.billRatio;
+  const ratioTxt = Number.isFinite(ratio) ? pct(ratio) : '100%+';
+  if (plan.avgNet <= 0) {
+    return { id: 'billsFirst', headline: 'Enter your pay to get a recommendation', reason: 'Add your take-home check (or estimate it) and your bills — we will match you to the best plan automatically.' };
+  }
+  if (ratio > 0.45) {
+    return {
+      id: 'billsFirst',
+      headline: 'Bills-First Leftover Split',
+      reason: `Your bills eat ${ratioTxt} of an average check — above the 45% line where percentage rules break. Lock the ${money(plan.setAside)} bill set-aside first, then split only what is left so a short check never leaves rent unpaid.`,
+      alternative: 'hillValley',
+    };
+  }
+  if (plan.volatile) {
+    if (ratio <= 0.35) {
+      return {
+        id: 'hillValley',
+        headline: 'Baseline-Plus-Surplus (Hill & Valley)',
+        reason: `Your checks swing, but bills are a manageable ${ratioTxt}. A fixed weekly living baseline keeps your lifestyle steady, and every bigger "hill" week automatically sweeps its surplus into savings.`,
+        alternative: 'billsFirst',
+      };
+    }
+    return {
+      id: 'billsFirst',
+      headline: 'Bills-First Leftover Split',
+      reason: `Your checks vary (alternating/overtime/one-off), and bills are ${ratioTxt} of pay. Covering bills first, then splitting the leftover, adapts automatically to every check size — add a living-cash floor to protect short weeks.`,
+      alternative: 'hillValley',
+    };
+  }
+  if (ratio <= 0.3) {
+    return {
+      id: 'payYourselfFirst',
+      headline: '80 / 20 Pay Yourself First',
+      reason: `Steady checks and bills at only ${ratioTxt} of pay — you have room to lock away 20% the moment you are paid and still live comfortably on the rest.`,
+      alternative: 'r503020',
+    };
+  }
+  return {
+    id: 'r503020',
+    headline: 'Classic 50 / 30 / 20 Rule',
+    reason: `Steady checks with bills at ${ratioTxt} of pay fit neatly inside the 50% needs bucket, leaving 30% for wants and a solid 20% for savings.`,
+    alternative: 'payYourselfFirst',
+  };
+}
+
+// ---------- 4-week projection ----------
+
+export interface WeekColumn {
+  week: number;
+  check: CheckSpec | null;
+  alloc: Allocation | null;
+}
+
+/** Which weeks in a 4-week window receive a paycheck. */
+export function fourWeekProjection(plan: Plan): WeekColumn[] {
+  const weeks: WeekColumn[] = [];
+  const paydayWeeks: Record<PayFrequency, number[]> = {
+    weekly: [1, 2, 3, 4],
+    biweekly: [1, 3],
+    semimonthly: [1, 3],
+    monthly: [1],
+  };
+  const payWeeks = paydayWeeks[plan.freq];
+  let idx = 0;
+  // For alternating, start the projection on the current week so Week 1 = this check.
+  const startOffset = plan.alternating && plan.current.key === 'B' ? 1 : 0;
+  for (let w = 1; w <= 4; w++) {
+    if (payWeeks.includes(w)) {
+      const ci = (idx + startOffset) % plan.cycle.length;
+      weeks.push({ week: w, check: plan.cycle[ci], alloc: plan.cycleAllocs[ci] });
+      idx++;
+    } else {
+      weeks.push({ week: w, check: null, alloc: null });
+    }
+  }
+  return weeks;
+}
+
+// ---------- formatting ----------
+
+const fmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+
+export function money(n: number, whole = false): string {
+  if (!Number.isFinite(n)) return '—';
+  const v = Math.abs(n) < 0.005 ? 0 : n;
+  return whole ? fmt0.format(v) : fmt.format(v);
+}
+
+export function pct(n: number, digits = 0): string {
+  if (!Number.isFinite(n)) return '—';
+  return `${(n * 100).toFixed(digits)}%`;
+}
+
+function clamp(n: number, lo: number, hi: number) {
+  return Math.min(hi, Math.max(lo, n));
+}
