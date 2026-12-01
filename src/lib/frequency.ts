@@ -1,4 +1,4 @@
-import type { BillFrequency, KnownSchedule, PayFrequency } from './types';
+import type { BillFrequency, PayFrequency } from './types';
 
 export const PERIODS_PER_YEAR: Record<PayFrequency, number> = {
   weekly: 52,
@@ -38,11 +38,6 @@ export const PAY_FREQ_LABEL: Record<PayFrequency, string> = {
   monthly: 'Monthly',
 };
 
-export const SCHEDULE_LABEL: Record<KnownSchedule, string> = {
-  ...PAY_FREQ_LABEL,
-  alternating: 'Alternating A / B',
-};
-
 export const BILL_FREQ_LABEL: Record<BillFrequency, string> = {
   weekly: 'Weekly',
   biweekly: 'Biweekly',
@@ -57,9 +52,6 @@ export const PERIOD_NOUN: Record<PayFrequency, string> = {
   semimonthly: 'half-month',
   monthly: 'mo',
 };
-
-/** Alternating A/B schedules are paid weekly. */
-export const scheduleToFrequency = (s: KnownSchedule): PayFrequency => (s === 'alternating' ? 'weekly' : s);
 
 /**
  * Normalize a bill to an exact per-paycheck amount.

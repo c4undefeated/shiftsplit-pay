@@ -1,7 +1,8 @@
-import type { EstimateIncome, IncomeMode, KnownIncome, KnownSchedule, PayFrequency } from '../lib/types';
-import { PAY_FREQ_LABEL, SCHEDULE_LABEL, WEEKS_PER_PERIOD } from '../lib/frequency';
+import type { EstimateIncome, IncomeMode, KnownIncome, KnownPayMode, PayFrequency, SwingIncome } from '../lib/types';
+import { PAY_FREQ_LABEL, PERIOD_NOUN, WEEKS_PER_PERIOD } from '../lib/frequency';
 import { STATES, STATE_BY_CODE, topRate } from '../lib/tax/states';
-import { money, pct, type Plan } from '../lib/plan';
+import { splitHours } from '../lib/tax/engine';
+import { money, pct, ROTATIONS, rotationSequence, type Plan } from '../lib/plan';
 import { Badge, Card, Field, MoneyField, NumberInput, SectionTitle, Segmented, Select } from './ui';
 
 export function IncomeSection({
@@ -49,34 +50,91 @@ export function IncomeSection({
   );
 }
 
+const PAY_MODES: { value: KnownPayMode; title: string; sub: string; icon: number[] }[] = [
+  { value: 'fixed', title: 'Fixed / Steady', sub: 'Same check every payday', icon: [3, 3, 3, 3] },
+  { value: 'alternating', title: 'Alternating', sub: 'Week A / Week B checks', icon: [2, 4, 2, 4] },
+  { value: 'swing', title: 'Swing / Rotating', sub: '2-2-3, 4-on/4-off, custom', icon: [4, 4, 2, 2] },
+];
+
+const LABEL_IDEAS: [string, string][] = [
+  ['Week A (Shorter)', 'Week B (Longer)'],
+  ['36-Hr Week', '48-Hr Week'],
+  ['Off Week', 'On Week'],
+];
+
 function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown: (p: Partial<KnownIncome>) => void; plan: Plan }) {
-  const schedules: KnownSchedule[] = ['weekly', 'biweekly', 'semimonthly', 'monthly', 'alternating'];
+  const setSwing = (p: Partial<SwingIncome>) => setKnown({ swing: { ...k.swing, ...p } });
+  const fixedFreqs: PayFrequency[] = ['weekly', 'biweekly', 'semimonthly', 'monthly'];
   return (
     <div className="space-y-4">
-      <Field label="Pay Schedule">
-        <Segmented
-          ariaLabel="Pay schedule"
-          size="sm"
-          value={k.schedule}
-          onChange={(schedule) => setKnown({ schedule })}
-          options={schedules.map((s) => ({ value: s, label: s === 'semimonthly' ? 'Semi-Mo (1st & 15th)' : SCHEDULE_LABEL[s] }))}
-        />
+      <Field label="How do your checks come in?">
+        <div role="radiogroup" aria-label="Paycheck type" className="grid grid-cols-3 gap-2">
+          {PAY_MODES.map((m) => {
+            const active = k.payMode === m.value;
+            return (
+              <button
+                key={m.value}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setKnown({ payMode: m.value })}
+                className={`rounded-xl p-2.5 text-left transition sm:p-3 ${active ? 'bg-slate-800 ring-2 ring-sky-500' : 'bg-slate-950/40 ring-1 ring-slate-800 hover:ring-slate-600'}`}
+              >
+                <div aria-hidden className="flex h-4 items-end gap-[2px]">
+                  {m.icon.map((h, i) => (
+                    <span key={i} className={`w-1.5 rounded-t-sm ${active ? 'bg-sky-400' : 'bg-slate-600'}`} style={{ height: `${h * 25}%` }} />
+                  ))}
+                </div>
+                <div className={`mt-1 text-[13px] font-semibold leading-tight sm:text-sm ${active ? 'text-white' : 'text-slate-300'}`}>{m.title}</div>
+                <div className="mt-0.5 text-[11px] leading-tight text-slate-400 sm:text-xs">{m.sub}</div>
+              </button>
+            );
+          })}
+        </div>
       </Field>
 
-      {k.schedule === 'alternating' ? (
+      {k.payMode === 'fixed' && (
         <div className="space-y-3 rounded-xl bg-slate-950/40 p-3 ring-1 ring-slate-800">
-          <p className="text-xs text-slate-400">Weekly checks that alternate between two amounts (e.g. 3-shift vs 4-shift weeks).</p>
+          <p className="text-xs text-slate-400">Fixed schedule, same take-home amount every payday.</p>
+          <Field label="Pay Frequency">
+            <Segmented
+              ariaLabel="Pay frequency"
+              size="sm"
+              value={k.schedule}
+              onChange={(schedule) => setKnown({ schedule })}
+              options={fixedFreqs.map((f) => ({ value: f, label: f === 'semimonthly' ? 'Semi-Mo (1st & 15th)' : PAY_FREQ_LABEL[f] }))}
+            />
+          </Field>
+          <MoneyField label={`${PAY_FREQ_LABEL[k.schedule]} Take-Home Check`} value={k.amount} onChange={(v) => setKnown({ amount: v ?? 0 })} hint="Your normal net pay after taxes & deductions." />
+        </div>
+      )}
+
+      {k.payMode === 'alternating' && (
+        <div className="space-y-3 rounded-xl bg-slate-950/40 p-3 ring-1 ring-slate-800">
+          <p className="text-xs text-slate-400">Weekly checks that alternate between two amounts. Name each week however you like.</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {(['A', 'B'] as const).map((w) => (
-              <div key={w} className="space-y-2">
-                <input
-                  aria-label={`Week ${w} name`}
-                  value={w === 'A' ? k.labelA : k.labelB}
-                  onChange={(e) => setKnown(w === 'A' ? { labelA: e.target.value } : { labelB: e.target.value })}
-                  className="w-full bg-transparent text-xs font-medium uppercase tracking-wide text-slate-300 outline-none focus:text-white"
-                />
-                <NumberInput ariaLabel={`Week ${w} take-home`} prefix="$" value={w === 'A' ? k.amountA : k.amountB} onChange={(v) => setKnown(w === 'A' ? { amountA: v ?? 0 } : { amountB: v ?? 0 })} />
+              <div key={w} className="space-y-2 rounded-xl bg-slate-900/60 p-2.5 ring-1 ring-slate-800">
+                <Field label={`Week ${w} label`}>
+                  <input
+                    aria-label={`Week ${w} label`}
+                    value={w === 'A' ? k.labelA : k.labelB}
+                    maxLength={40}
+                    placeholder={w === 'A' ? 'Week A (Shorter)' : 'Week B (Longer)'}
+                    onChange={(e) => setKnown(w === 'A' ? { labelA: e.target.value } : { labelB: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950/60 px-3 py-2 text-sm text-white outline-none placeholder:text-slate-600 focus:border-sky-500 focus:ring-1 focus:ring-sky-500"
+                  />
+                </Field>
+                <NumberInput ariaLabel={`${w === 'A' ? k.labelA || 'Week A' : k.labelB || 'Week B'} take-home`} prefix="$" value={w === 'A' ? k.amountA : k.amountB} onChange={(v) => setKnown(w === 'A' ? { amountA: v ?? 0 } : { amountB: v ?? 0 })} />
               </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-slate-500">Label ideas:</span>
+            {LABEL_IDEAS.map(([a, b]) => (
+              <button key={a} type="button" onClick={() => setKnown({ labelA: a, labelB: b })} className="rounded-full bg-slate-800 px-2.5 py-1 text-slate-300 hover:bg-slate-700">
+                {a} / {b}
+              </button>
             ))}
           </div>
           <Field label="Which check is this payday?">
@@ -85,15 +143,15 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
               value={k.currentWeek}
               onChange={(currentWeek) => setKnown({ currentWeek })}
               options={[
-                { value: 'A', label: `A · ${k.labelA || 'Week A'}` },
-                { value: 'B', label: `B · ${k.labelB || 'Week B'}` },
+                { value: 'A', label: k.labelA || 'Week A' },
+                { value: 'B', label: k.labelB || 'Week B' },
               ]}
             />
           </Field>
         </div>
-      ) : (
-        <MoneyField label={`${PAY_FREQ_LABEL[k.schedule as PayFrequency]} Take-Home Check`} value={k.amount} onChange={(v) => setKnown({ amount: v ?? 0 })} hint="Your normal net pay after taxes & deductions." />
       )}
+
+      {k.payMode === 'swing' && <SwingForm sw={k.swing} set={setSwing} plan={plan} />}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <MoneyField
@@ -109,8 +167,96 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge tone="spend">Using {money(plan.current.net)} for this payday</Badge>
-        {plan.alternating && <Badge>Avg {money(plan.avgNet)}/wk</Badge>}
+        {plan.alternating && <Badge>Avg {money(plan.avgNet)}/{PERIOD_NOUN[plan.freq]}</Badge>}
         <Badge>≈ {money(plan.annual.net, true)}/yr take-home</Badge>
+      </div>
+    </div>
+  );
+}
+
+function SwingForm({ sw, set, plan }: { sw: SwingIncome; set: (p: Partial<SwingIncome>) => void; plan: Plan }) {
+  const seq = rotationSequence(sw);
+  const rot = ROTATIONS.find((r) => r.id === sw.rotation)!;
+  const toggleSlot = (i: number) => set({ customPattern: seq.map((x, j) => (j === i ? (x === 'S' ? 'L' : 'S') : x)) });
+  return (
+    <div className="space-y-3 rounded-xl bg-slate-950/40 p-3 ring-1 ring-slate-800">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Pay Cycle">
+          <Segmented
+            ariaLabel="Swing pay cycle"
+            value={sw.frequency}
+            onChange={(frequency) => set({ frequency })}
+            options={[
+              { value: 'weekly', label: 'Weekly' },
+              { value: 'biweekly', label: 'Biweekly' },
+            ]}
+          />
+        </Field>
+        <Field label="Rotation">
+          <Segmented ariaLabel="Rotation preset" size="sm" value={sw.rotation} onChange={(rotation) => set({ rotation, customPattern: rotation === 'custom' ? seq : sw.customPattern })} options={ROTATIONS.map((r) => ({ value: r.id, label: r.label }))} />
+        </Field>
+      </div>
+      <p className="text-xs text-slate-400">
+        {rot.desc}
+        {sw.rotation === '223' && sw.frequency === 'biweekly' && ' On biweekly pay a 2-2-3 often lands equal checks — enter the same amount twice if yours do.'}
+      </p>
+
+      <div className="grid grid-cols-2 gap-3">
+        <MoneyField label="Short Rotation Check" value={sw.shortAmount} onChange={(v) => set({ shortAmount: v ?? 0 })} />
+        <MoneyField label="Long Rotation Check" value={sw.longAmount} onChange={(v) => set({ longAmount: v ?? 0 })} />
+      </div>
+
+      <Field label="Which rotation check just hit this payday?">
+        <Segmented
+          ariaLabel="Current rotation check"
+          value={sw.current}
+          onChange={(current) => set({ current })}
+          options={[
+            { value: 'S', label: 'Short check' },
+            { value: 'L', label: 'Long check' },
+          ]}
+        />
+      </Field>
+
+      <div>
+        <div className="mb-1.5 flex items-center justify-between text-xs">
+          <span className="font-medium uppercase tracking-wide text-slate-400">Check pattern ({seq.length} {sw.frequency === 'weekly' ? 'weeks' : 'checks'} then repeats)</span>
+          {sw.rotation === 'custom' && <span className="text-slate-500">Tap to flip S ↔ L</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {seq.map((slot, i) => {
+            const isNow = i === plan.startIndex;
+            const cls = `flex h-9 min-w-[2.25rem] flex-col items-center justify-center rounded-lg px-1.5 text-xs font-bold ring-1 ${
+              slot === 'L' ? 'bg-sky-500/15 text-sky-200 ring-sky-500/40' : 'bg-slate-800 text-slate-300 ring-slate-700'
+            } ${isNow ? 'outline outline-2 outline-offset-1 outline-emerald-400' : ''}`;
+            const body = (
+              <>
+                {slot}
+                <span className="text-[9px] font-normal text-slate-500">#{i + 1}</span>
+              </>
+            );
+            return sw.rotation === 'custom' ? (
+              <button key={i} type="button" aria-label={`Check ${i + 1}: ${slot === 'S' ? 'short' : 'long'} — tap to flip`} onClick={() => toggleSlot(i)} className={cls}>
+                {body}
+              </button>
+            ) : (
+              <span key={i} className={cls} title={slot === 'S' ? 'Short rotation check' : 'Long rotation check'}>
+                {body}
+              </span>
+            );
+          })}
+          {sw.rotation === 'custom' && (
+            <>
+              <button type="button" disabled={seq.length >= 26} onClick={() => set({ customPattern: [...seq, 'S'] })} className="h-9 rounded-lg bg-slate-800 px-2.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40">
+                + Check
+              </button>
+              <button type="button" disabled={seq.length <= 1} onClick={() => set({ customPattern: seq.slice(0, -1) })} className="h-9 rounded-lg bg-slate-800 px-2.5 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-40">
+                − Check
+              </button>
+            </>
+          )}
+        </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">S = short check · L = long check · green outline = this payday. The 4-week projection follows this pattern.</p>
       </div>
     </div>
   );
@@ -119,7 +265,12 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
 function EstimateForm({ e, set, plan }: { e: EstimateIncome; set: (p: Partial<EstimateIncome>) => void; plan: Plan }) {
   const info = STATE_BY_CODE[e.state];
   const freqs: PayFrequency[] = ['weekly', 'biweekly', 'semimonthly', 'monthly'];
-  const weeks = WEEKS_PER_PERIOD[e.frequency];
+  // Keep hours per week roughly constant when the pay session length changes (40 weekly → 80 biweekly).
+  const changeFreq = (frequency: PayFrequency) => {
+    const k = WEEKS_PER_PERIOD[frequency] / WEEKS_PER_PERIOD[e.frequency];
+    const r = (n: number) => Math.round(n * k * 100) / 100;
+    set({ frequency, totalHours: r(e.totalHours), regHours: r(e.regHours), otHours: r(e.otHours) });
+  };
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-2">
@@ -134,22 +285,13 @@ function EstimateForm({ e, set, plan }: { e: EstimateIncome; set: (p: Partial<Es
             ]}
           />
         </Field>
-        <Field label="Pay Frequency">
-          <Select ariaLabel="Pay frequency" value={e.frequency} onChange={(frequency) => set({ frequency })} options={freqs.map((f) => ({ value: f, label: PAY_FREQ_LABEL[f] }))} />
+        <Field label="Pay Session Frequency">
+          <Select ariaLabel="Pay session frequency" value={e.frequency} onChange={changeFreq} options={freqs.map((f) => ({ value: f, label: FREQ_SESSION_LABEL[f] }))} />
         </Field>
       </div>
 
       {e.payType === 'hourly' ? (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <MoneyField label="Hourly Rate" value={e.rate} onChange={(v) => set({ rate: v ?? 0 })} />
-            <MoneyField label="Regular Hrs / Week" prefix="" suffix="hrs" value={e.regHours} onChange={(v) => set({ regHours: v ?? 0 })} />
-            <MoneyField label="Overtime Hrs / Week" prefix="" suffix="hrs" value={e.otHours} onChange={(v) => set({ otHours: v ?? 0 })} />
-            <MoneyField label="OT Multiplier" prefix="" suffix="×" step={0.25} value={e.otMultiplier} onChange={(v) => set({ otMultiplier: v ?? 1.5 })} hint={`OT rate ${money(e.rate * (e.otMultiplier || 1.5))}/hr`} />
-            <MoneyField label="Days Worked / Week" prefix="" suffix="days" step={1} value={e.days} onChange={(v) => set({ days: Math.min(7, Math.max(0, v ?? 0)) })} />
-          </div>
-          {weeks !== 1 && <p className="text-xs text-slate-500">Hours are per week — each {PAY_FREQ_LABEL[e.frequency].toLowerCase()} check covers {weeks.toFixed(weeks % 1 ? 2 : 0)} weeks.</p>}
-        </>
+        <HoursForm e={e} set={set} plan={plan} />
       ) : (
         <div className="grid grid-cols-2 gap-3">
           <MoneyField label="Annual Salary" value={e.salary} onChange={(v) => set({ salary: v ?? 0 })} />
@@ -205,6 +347,128 @@ function EstimateForm({ e, set, plan }: { e: EstimateIncome; set: (p: Partial<Es
   );
 }
 
+const FREQ_SESSION_LABEL: Record<PayFrequency, string> = {
+  weekly: 'Weekly (1 week)',
+  biweekly: 'Biweekly (2 weeks)',
+  semimonthly: 'Semi-Monthly (~2.17 weeks)',
+  monthly: 'Monthly (~4.33 weeks)',
+};
+
+function HoursForm({ e, set, plan }: { e: EstimateIncome; set: (p: Partial<EstimateIncome>) => void; plan: Plan }) {
+  const h = plan.paystub?.hours ?? splitHours(e);
+  const p = plan.paystub;
+  const mult = e.otMultiplier || 1.5;
+  const session = e.frequency === 'weekly' ? 'this week' : 'this pay session';
+  const biweeklyPerWeek = e.frequency === 'biweekly' && e.otRule === 'perWeek';
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <MoneyField label="Hourly Rate" value={e.rate} onChange={(v) => set({ rate: v ?? 0 })} />
+        <Field label="OT Multiplier" hint={`OT rate ${money(e.rate * mult)}/hr`}>
+          <div className="flex gap-1.5">
+            <NumberInput ariaLabel="Overtime multiplier" className="flex-1" suffix="×" step={0.25} min={1} value={e.otMultiplier} onChange={(v) => set({ otMultiplier: v ?? 1.5 })} />
+            {[1.5, 2].map((m) => (
+              <button key={m} type="button" onClick={() => set({ otMultiplier: m })} className={`shrink-0 rounded-xl px-2.5 text-xs font-semibold ring-1 ${mult === m ? 'bg-emerald-500 text-slate-950 ring-emerald-500' : 'bg-slate-800 text-slate-300 ring-slate-700 hover:bg-slate-700'}`}>
+                {m.toFixed(1)}×
+              </button>
+            ))}
+          </div>
+        </Field>
+      </div>
+
+      <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-slate-950/40 px-3 py-2.5 ring-1 ring-slate-800">
+        <span>
+          <span className="block text-sm font-medium text-white">Auto-Split Overtime After 40 hrs/week</span>
+          <span className="block text-xs text-slate-400">{e.hoursMode === 'auto' ? 'Enter total hours — overtime is calculated for you.' : 'Off: enter regular and overtime hours separately.'}</span>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={e.hoursMode === 'auto'}
+          onChange={(ev) =>
+            set(
+              ev.target.checked
+                ? { hoursMode: 'auto', totalHours: Math.round((e.regHours + e.otHours) * 100) / 100 || e.totalHours }
+                : { hoursMode: 'manual', regHours: h.regHours, otHours: h.otHours },
+            )
+          }
+          className="peer sr-only"
+        />
+        <span aria-hidden className="relative h-6 w-11 shrink-0 rounded-full bg-slate-700 transition after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition peer-checked:bg-emerald-500 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-sky-500" />
+      </label>
+
+      {e.hoursMode === 'auto' && e.frequency === 'biweekly' && (
+        <Field label="Biweekly Overtime Rule">
+          <Segmented
+            ariaLabel="Biweekly overtime rule"
+            size="sm"
+            value={e.otRule}
+            onChange={(otRule) => set({ otRule })}
+            options={[
+              { value: 'period', label: 'Over 80 hrs per check' },
+              { value: 'perWeek', label: 'Over 40 in each week' },
+            ]}
+          />
+        </Field>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        {e.hoursMode === 'manual' ? (
+          <>
+            <MoneyField label={`Regular Hrs (${session})`} prefix="" suffix="hrs" value={e.regHours} onChange={(v) => set({ regHours: v ?? 0 })} />
+            <MoneyField label={`Overtime Hrs (${session})`} prefix="" suffix="hrs" value={e.otHours} onChange={(v) => set({ otHours: v ?? 0 })} />
+          </>
+        ) : biweeklyPerWeek ? (
+          <>
+            <MoneyField label="Week 1 Hours" prefix="" suffix="hrs" value={e.week1Hours} onChange={(v) => set({ week1Hours: v ?? 0 })} />
+            <MoneyField label="Week 2 Hours" prefix="" suffix="hrs" value={e.week2Hours} onChange={(v) => set({ week2Hours: v ?? 0 })} />
+          </>
+        ) : (
+          <MoneyField
+            label={`Total Hours Worked (${session})`}
+            prefix=""
+            suffix="hrs"
+            value={e.totalHours}
+            onChange={(v) => set({ totalHours: v ?? 0 })}
+            hint={h.threshold !== null ? `OT starts after ${h.threshold} hrs` : undefined}
+          />
+        )}
+        <MoneyField label="Days Worked / Week" prefix="" suffix="days" step={1} value={e.days} onChange={(v) => set({ days: Math.min(7, Math.max(0, v ?? 0)) })} />
+      </div>
+
+      {p && (
+        <div className="rounded-xl bg-slate-950/60 p-3 text-sm ring-1 ring-slate-800" aria-live="polite">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs text-slate-400">
+            <span className="font-medium uppercase tracking-wide">Gross pay breakdown</span>
+            <span>{h.ruleLabel}</span>
+          </div>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-slate-300">
+              Regular: <span className="tabular-nums text-white">{fmtHrs(h.regHours)} hrs</span> @ {money(p.hourlyRate)}
+            </span>
+            <span className="tabular-nums text-white">= {money(p.regularPay)}</span>
+          </div>
+          <div className="mt-1 flex items-baseline justify-between gap-2">
+            <span className="text-slate-300">
+              Overtime ({fmtHrs(mult)}x): <span className="tabular-nums text-white">{fmtHrs(h.otHours)} hrs</span> @ {money(p.otRate)}
+            </span>
+            <span className={`tabular-nums ${h.otHours > 0 ? 'text-emerald-300' : 'text-slate-400'}`}>= {money(p.overtimePay)}</span>
+          </div>
+          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-slate-800 pt-2">
+            <span className="font-semibold text-white">→ Total Gross Pay <span className="text-xs font-normal text-slate-500">({fmtHrs(h.totalHours)} hrs)</span></span>
+            <span className="text-base font-bold tabular-nums text-white">{money(p.gross)}</span>
+          </div>
+          {(e.frequency === 'semimonthly' || e.frequency === 'monthly') && e.hoursMode === 'auto' && (
+            <p className="mt-2 text-[11px] text-slate-500">Overtime law counts each workweek separately; for semi-monthly/monthly checks this uses a 40 hrs/week average. Use manual mode if your stub differs.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const fmtHrs = (n: number) => (Math.round(n * 100) / 100).toString();
+
 function DeductionField({ label, hint, d, onChange }: { label: string; hint: string; d: { value: number; unit: '$' | '%' }; onChange: (d: { value: number; unit: '$' | '%' }) => void }) {
   return (
     <Field label={label} hint={hint}>
@@ -249,8 +513,8 @@ function PaystubCard({ plan, hourly, days }: { plan: Plan; hourly: boolean; days
         <Row label="Gross Pay" value={money(p.gross)} strong />
         {hourly && (
           <div className="ml-3 space-y-1 text-xs text-slate-400">
-            <Row label="Regular" value={money(p.regularPay)} small />
-            <Row label="Overtime" value={money(p.overtimePay)} small />
+            <Row label={`Regular${p.hours ? ` (${fmtHrs(p.hours.regHours)} hrs)` : ''}`} value={money(p.regularPay)} small />
+            <Row label={`Overtime${p.hours ? ` (${fmtHrs(p.hours.otHours)} hrs)` : ''}`} value={money(p.overtimePay)} small />
           </div>
         )}
         <Row label={`Daily Earnings Avg (${Math.max(1, Math.round(days) || 5)} days/wk)`} value={`${money(p.dailyGross)} gross · ${money(p.dailyNet)} net`} small />

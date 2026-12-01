@@ -74,7 +74,51 @@ function statePayroll(wages: number, p: { rate: number; wageCap?: number }) {
   return Math.min(wages, p.wageCap ?? Infinity) * (p.rate / 100);
 }
 
+export interface HoursBreakdown {
+  regHours: number;
+  otHours: number;
+  totalHours: number;
+  /** Hours threshold per pay session (null when entered manually or per-week rule). */
+  threshold: number | null;
+  ruleLabel: string;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Split hours into regular vs overtime for one pay session.
+ * Weekly: OT after 40. Biweekly: OT after 80 for the period, or after 40 in each week.
+ * Semi-monthly / monthly: OT after 40 hrs/week on average (40 × weeks in the period).
+ */
+export function splitHours(e: EstimateIncome): HoursBreakdown {
+  const pos = (n: number) => Math.max(0, n || 0);
+  if (e.hoursMode === 'manual') {
+    const reg = pos(e.regHours);
+    const ot = pos(e.otHours);
+    return { regHours: reg, otHours: ot, totalHours: reg + ot, threshold: null, ruleLabel: 'Regular & overtime entered manually' };
+  }
+  if (e.frequency === 'biweekly' && e.otRule === 'perWeek') {
+    const w1 = pos(e.week1Hours);
+    const w2 = pos(e.week2Hours);
+    const reg = Math.min(w1, 40) + Math.min(w2, 40);
+    return { regHours: reg, otHours: w1 + w2 - reg, totalHours: w1 + w2, threshold: null, ruleLabel: 'Overtime after 40 hrs in each week' };
+  }
+  const total = pos(e.totalHours);
+  const threshold = round2(40 * WEEKS_PER_PERIOD[e.frequency]);
+  const reg = Math.min(total, threshold);
+  const ruleLabel =
+    e.frequency === 'weekly'
+      ? 'Overtime after 40 hrs/week'
+      : e.frequency === 'biweekly'
+        ? 'Overtime after 80 hrs per 2-week check'
+        : `Overtime after 40 hrs/week avg (${threshold} hrs per check)`;
+  return { regHours: reg, otHours: total - reg, totalHours: total, threshold, ruleLabel };
+}
+
 export interface PaystubResult {
+  hours: HoursBreakdown | null;
+  hourlyRate: number;
+  otRate: number;
   frequency: PayFrequency;
   periods: number;
   gross: number;
@@ -114,10 +158,14 @@ export function estimatePaycheck(e: EstimateIncome): PaystubResult {
 
   let regularPay: number;
   let overtimePay: number;
+  let hours: HoursBreakdown | null = null;
+  const hourlyRate = Math.max(0, e.rate);
+  const otRate = hourlyRate * Math.max(1, e.otMultiplier || 1.5);
   if (e.payType === 'hourly') {
-    // Hours are entered per WEEK; a check covers weeksPerCheck weeks.
-    regularPay = Math.max(0, e.rate) * Math.max(0, e.regHours) * weeksPerCheck;
-    overtimePay = Math.max(0, e.rate) * Math.max(0, e.otMultiplier || 1.5) * Math.max(0, e.otHours) * weeksPerCheck;
+    // Hours are for the whole pay session.
+    hours = splitHours(e);
+    regularPay = hourlyRate * hours.regHours;
+    overtimePay = otRate * hours.otHours;
   } else {
     regularPay = Math.max(0, e.salary) / periods;
     overtimePay = 0;
@@ -149,6 +197,9 @@ export function estimatePaycheck(e: EstimateIncome): PaystubResult {
   const info = STATE_BY_CODE[e.state];
 
   return {
+    hours,
+    hourlyRate,
+    otRate,
     frequency: e.frequency,
     periods,
     gross,
