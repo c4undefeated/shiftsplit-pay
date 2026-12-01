@@ -21,6 +21,8 @@ No backend, no accounts, no paid APIs — everything runs in the browser.
   - *One-Time Purchase*: buy-now vs. dips-your-cushion vs. not-yet, with a safe weekly save plan (10–100% of your weekly savings slice), weeks to go and a target payday.
 - **My Private Wishlist**: camera or photo-library images compressed on-device (600px, JPEG 0.75) into IndexedDB, price, priority, % funded bar, safe weekly save and ready-in estimate per item, and one-tap "Check Affordability".
 - **Privacy**: savings balance, wishlist and photos are stored only on the device (separate localStorage key + IndexedDB), with a show/hide eye toggle, and are never included in sync links or JSON exports.
+- **Installable app (PWA)**: web app manifest, iOS standalone meta tags, Home Screen icons (192/512/maskable/180 apple-touch), and an offline-first service worker — after the first visit it launches instantly and works with no connection. A dismissible install card offers a one-tap install on Android/Chrome and step-by-step "Add to Home Screen" instructions on iPhone/iPad; it hides when already installed, and an Install icon in the header reopens the instructions.
+- **Mobile-first UX**: native-style bottom tab bar (Paycheck · Bills · Savings Plan · Can I Afford? · Wishlist), a sticky payday pill with this check's Bills / Save / Live amounts, 44px+ tap targets, 16px inputs (no iOS auto-zoom) with numeric keypads, safe-area padding for the notch and home bar, and no sideways scrolling from 375px phones up.
 - **Persistence & sync**: auto-saves to `localStorage`; **Copy Sync Link** puts the whole setup into a compressed `#state=` URL to open on another device; JSON export/import; reset.
 - Sample presets: Alternating Shift Worker, Swing Shift (2-2-3), Hourly Overtime Worker, Biweekly Salaried.
 - Saved data and sync links from earlier versions are migrated automatically.
@@ -35,6 +37,8 @@ npm run build    # type-check + production build to dist/
 ```
 
 The build uses a relative base path, so `dist/` can be hosted on any static host.
+On Vercel use the **Vite** preset (build `npm run build`, output `dist`); `vercel.json` makes sure `sw.js` is never cached so app updates roll out.
+The service worker only registers in production builds (`npm run build && npm run preview` to test offline locally).
 A GitHub Actions workflow (`.github/workflows/deploy.yml`) publishes to GitHub Pages on pushes to `main`
 (enable Pages → "GitHub Actions" in the repository settings).
 

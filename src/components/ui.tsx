@@ -192,7 +192,7 @@ export function Segmented<T extends string>({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(o.value)}
-            className={`flex-1 whitespace-nowrap rounded-lg font-medium transition ${size === 'sm' ? 'px-2 py-1.5 text-xs' : 'px-3 py-2 text-sm'} ${
+            className={`min-h-[44px] flex-1 whitespace-nowrap rounded-lg sm:min-h-[36px] font-medium transition ${size === 'sm' ? 'px-2 py-1.5 text-xs' : 'px-3 py-2 text-sm'} ${
               active ? 'bg-slate-700 text-white shadow' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
             }`}
           >
@@ -289,7 +289,7 @@ export function Button({
     danger: 'bg-rose-500/10 text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/20',
   }[variant];
   return (
-    <button type={type} title={title} onClick={onClick} className={`inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-2 text-[13px] transition sm:px-3 sm:text-sm ${v} ${className}`}>
+    <button type={type} title={title} onClick={onClick} className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl sm:min-h-[38px] px-2.5 py-2 text-[13px] transition sm:px-3 sm:text-sm ${v} ${className}`}>
       {children}
     </button>
   );
