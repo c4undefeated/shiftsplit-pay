@@ -8,6 +8,10 @@ import { BillsSection } from './components/BillsSection';
 import { SavingsSection } from './components/SavingsSection';
 import { PaydayCard } from './components/PaydayCard';
 import { Projection } from './components/Projection';
+import { AffordSection } from './components/AffordSection';
+import { WishlistSection } from './components/WishlistSection';
+import { clearPhotos, clearPrivate, defaultPrivate, loadPrivate, savePrivate, type PrivateState } from './lib/private';
+import { uid } from './lib/storage';
 
 function initialState(): { state: AppState; fromLink: boolean } {
   const fromHash = readHashState();
@@ -39,6 +43,15 @@ export default function App() {
   // Auto-save on every change.
   useEffect(() => saveLocal(state), [state]);
 
+  // Private, device-only data (savings balance, wishlist). Never part of sync links/exports.
+  const [priv, setPrivState] = useState<PrivateState>(loadPrivate);
+  useEffect(() => savePrivate(priv), [priv]);
+  const setPriv = useCallback(
+    (p: Partial<PrivateState> | ((cur: PrivateState) => Partial<PrivateState>)) => setPrivState((cur) => ({ ...cur, ...(typeof p === 'function' ? p(cur) : p) })),
+    [],
+  );
+  const scrollTo = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+
   // Load a sync link pasted into an already-open tab.
   useEffect(() => {
     const onHash = () => {
@@ -65,8 +78,12 @@ export default function App() {
         state={state}
         notify={notify}
         onReplace={setState}
+        wishCount={priv.wishlist.length}
         onReset={() => {
           setState(defaultState());
+          setPrivState(defaultPrivate());
+          clearPrivate();
+          clearPhotos().catch(() => undefined);
           notify('Everything reset.');
         }}
         onPreset={(id) => {
@@ -115,6 +132,33 @@ export default function App() {
         <div className="mt-5">
           <Projection plan={plan} strategy={state.strategy} />
         </div>
+
+        <div className="mt-5">
+          <AffordSection
+            state={state}
+            plan={plan}
+            priv={priv}
+            setPriv={setPriv}
+            setFloor={(floorWeekly) => setSettings({ floorWeekly })}
+            onSaveWish={(name, price) => {
+              setPriv((p) => ({ wishlist: [...p.wishlist, { id: uid(), name, price, priority: 'medium', createdAt: Date.now(), hasPhoto: false }] }));
+              notify(`Saved “${name}” to your private wishlist.`);
+            }}
+          />
+        </div>
+
+        <div className="mt-5">
+          <WishlistSection
+            plan={plan}
+            priv={priv}
+            setPriv={setPriv}
+            notify={notify}
+            onCheck={(item) => {
+              setPriv((p) => ({ affordTab: 'purchase', purchase: { ...p.purchase, name: item.name, price: item.price } }));
+              scrollTo('afford');
+            }}
+          />
+        </div>
       </main>
 
       <footer className="mx-auto max-w-7xl px-4 pb-8 pt-4 text-center text-xs leading-relaxed text-slate-500">
@@ -123,7 +167,10 @@ export default function App() {
           enacted 2026 brackets and standard deductions where available. Actual withholding depends on your W-4, credits, local taxes and employer payroll settings. Use for
           budgeting, not tax filing.
         </p>
-        <p className="mt-2">100% free · runs entirely in your browser · nothing is sent to any server. Your data stays on this device unless you copy a sync link.</p>
+        <p className="mt-2">
+          100% free · runs entirely in your browser · nothing is sent to any server. Your savings balance and wishlist photos never leave this device — they are excluded from sync links and
+          exports.
+        </p>
       </footer>
 
       {/* Mobile sticky summary */}

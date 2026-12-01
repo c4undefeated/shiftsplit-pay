@@ -9,7 +9,9 @@ export function Header({
   onReset,
   onPreset,
   notify,
+  wishCount,
 }: {
+  wishCount: number;
   state: AppState;
   onReplace: (s: AppState) => void;
   onReset: () => void;
@@ -22,7 +24,7 @@ export function Header({
     const link = buildSyncLink(state);
     try {
       await navigator.clipboard.writeText(link);
-      notify('Sync link copied! Open it on any device to load this exact setup.');
+      notify('Sync link copied! It carries your pay, bills & plan — your savings balance and wishlist stay on this device.');
     } catch {
       window.prompt('Copy this sync link:', link);
     }
@@ -63,7 +65,13 @@ export function Header({
           <Button variant="primary" onClick={copyLink} title="Copy a bookmark link containing your full setup">
             <LinkIcon /> Copy Sync Link
           </Button>
-          <Button onClick={exportJson} title="Download a JSON backup">
+          <a
+            href="#wishlist"
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-xl bg-violet-500/15 px-2.5 py-2 text-[13px] text-violet-200 ring-1 ring-violet-500/30 transition hover:bg-violet-500/25 sm:px-3 sm:text-sm"
+          >
+            ♡ Wishlist{wishCount > 0 && <span className="rounded-full bg-violet-500 px-1.5 text-[11px] font-bold text-white">{wishCount}</span>}
+          </a>
+          <Button onClick={exportJson} title="Download a JSON backup (excludes private savings & wishlist)">
             Export
           </Button>
           <Button onClick={() => fileRef.current?.click()} title="Restore from a JSON backup">
@@ -72,7 +80,7 @@ export function Header({
           <Button
             variant="danger"
             onClick={() => {
-              if (window.confirm('Reset everything? This clears all bills and settings saved on this device.')) onReset();
+              if (window.confirm('Reset everything? This clears all bills, settings, your saved balance and wishlist (including photos) on this device.')) onReset();
             }}
           >
             Reset
