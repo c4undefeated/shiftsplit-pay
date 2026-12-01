@@ -1,4 +1,5 @@
-import type { EstimateIncome, IncomeMode, KnownIncome, KnownPayMode, PayFrequency, SwingIncome } from '../lib/types';
+import type { CalendarState, EstimateIncome, IncomeMode, KnownIncome, KnownPayMode, PayFrequency, SwingIncome } from '../lib/types';
+import { NextPaydayBadge, PayCalendar } from './PayCalendar';
 import { PAY_FREQ_LABEL, PERIOD_NOUN, WEEKS_PER_PERIOD } from '../lib/frequency';
 import { STATES, STATE_BY_CODE, topRate } from '../lib/tax/states';
 import { splitHours } from '../lib/tax/engine';
@@ -13,7 +14,16 @@ export function IncomeSection({
   estimate,
   setEstimate,
   plan,
+  cal,
+  setCalendar,
+  setAnchor,
+  onPickCurrent,
 }: {
+  cal: CalendarState;
+  setCalendar: (p: Partial<CalendarState>) => void;
+  setAnchor: (iso: string, index: number) => void;
+  /** User picked which check is "this payday" (keeps the calendar in step). */
+  onPickCurrent: (index: number) => void;
   mode: IncomeMode;
   setMode: (m: IncomeMode) => void;
   known: KnownIncome;
@@ -25,6 +35,15 @@ export function IncomeSection({
   return (
     <Card id="income">
       <SectionTitle step="1" title="Your Paycheck" subtitle="Enter the check you already know, or estimate it from your hours and state taxes." />
+      <div className="mb-4">
+        <NextPaydayBadge
+          plan={plan}
+          onClick={() => {
+            if (!cal.open) setCalendar({ open: true });
+            setTimeout(() => document.getElementById('pay-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+          }}
+        />
+      </div>
       <div role="tablist" aria-label="Income mode" className="mb-5 grid grid-cols-2 gap-2 rounded-2xl bg-slate-950/70 p-1.5 ring-1 ring-slate-800">
         {(
           [
@@ -45,7 +64,10 @@ export function IncomeSection({
           </button>
         ))}
       </div>
-      {mode === 'known' ? <KnownForm known={known} setKnown={setKnown} plan={plan} /> : <EstimateForm e={estimate} set={setEstimate} plan={plan} />}
+      {mode === 'known' ? <KnownForm known={known} setKnown={setKnown} plan={plan} onPickCurrent={onPickCurrent} /> : <EstimateForm e={estimate} set={setEstimate} plan={plan} />}
+      <div className="mt-5">
+        <PayCalendar plan={plan} cal={cal} mode={mode} setCalendar={setCalendar} setAnchor={setAnchor} />
+      </div>
     </Card>
   );
 }
@@ -62,7 +84,9 @@ const LABEL_IDEAS: [string, string][] = [
   ['Off Week', 'On Week'],
 ];
 
-function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown: (p: Partial<KnownIncome>) => void; plan: Plan }) {
+function KnownForm({ known: k, setKnown, plan, onPickCurrent }: { known: KnownIncome; setKnown: (p: Partial<KnownIncome>) => void; plan: Plan; onPickCurrent: (index: number) => void }) {
+  // With a pay calendar set, "this payday" follows the calendar rather than the stored toggle.
+  const currentKey = plan.cycle[plan.startIndex]?.key;
   const setSwing = (p: Partial<SwingIncome>) => setKnown({ swing: { ...k.swing, ...p } });
   const fixedFreqs: PayFrequency[] = ['weekly', 'biweekly', 'semimonthly', 'monthly'];
   return (
@@ -140,8 +164,11 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
           <Field label="Which check is this payday?">
             <Segmented
               ariaLabel="Current week"
-              value={k.currentWeek}
-              onChange={(currentWeek) => setKnown({ currentWeek })}
+              value={currentKey === 'B' ? 'B' : 'A'}
+              onChange={(currentWeek) => {
+                setKnown({ currentWeek });
+                onPickCurrent(currentWeek === 'B' ? 1 : 0);
+              }}
               options={[
                 { value: 'A', label: k.labelA || 'Week A' },
                 { value: 'B', label: k.labelB || 'Week B' },
@@ -151,7 +178,17 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
         </div>
       )}
 
-      {k.payMode === 'swing' && <SwingForm sw={k.swing} set={setSwing} plan={plan} />}
+      {k.payMode === 'swing' && (
+        <SwingForm
+          sw={k.swing}
+          set={setSwing}
+          plan={plan}
+          onPickCurrent={(slot) => {
+            setSwing({ current: slot });
+            onPickCurrent(Math.max(0, plan.cycle.findIndex((c) => c.key === slot)));
+          }}
+        />
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <MoneyField
@@ -174,7 +211,7 @@ function KnownForm({ known: k, setKnown, plan }: { known: KnownIncome; setKnown:
   );
 }
 
-function SwingForm({ sw, set, plan }: { sw: SwingIncome; set: (p: Partial<SwingIncome>) => void; plan: Plan }) {
+function SwingForm({ sw, set, plan, onPickCurrent }: { sw: SwingIncome; set: (p: Partial<SwingIncome>) => void; plan: Plan; onPickCurrent: (slot: 'S' | 'L') => void }) {
   const seq = rotationSequence(sw);
   const rot = ROTATIONS.find((r) => r.id === sw.rotation)!;
   const toggleSlot = (i: number) => set({ customPattern: seq.map((x, j) => (j === i ? (x === 'S' ? 'L' : 'S') : x)) });
@@ -209,8 +246,8 @@ function SwingForm({ sw, set, plan }: { sw: SwingIncome; set: (p: Partial<SwingI
       <Field label="Which rotation check just hit this payday?">
         <Segmented
           ariaLabel="Current rotation check"
-          value={sw.current}
-          onChange={(current) => set({ current })}
+          value={plan.cycle[plan.startIndex]?.key === 'L' ? 'L' : 'S'}
+          onChange={onPickCurrent}
           options={[
             { value: 'S', label: 'Short check' },
             { value: 'L', label: 'Long check' },

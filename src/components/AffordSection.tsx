@@ -3,6 +3,7 @@ import type { AppState, BillFrequency } from '../lib/types';
 import type { PrivateState } from '../lib/private';
 import { analyzeNewBill, analyzePurchase, checkName, defaultCushion, type CheckImpact, type Verdict } from '../lib/afford';
 import { BILL_FREQ_LABEL, PERIOD_NOUN } from '../lib/frequency';
+import { fmtDay } from '../lib/calendar';
 import { money, pct, type Plan } from '../lib/plan';
 import { Card, Field, MoneyField, NumberInput, SectionTitle, Select, Slider } from './ui';
 import { masked, PrivateBalanceField } from './PrivateBalance';
@@ -344,10 +345,12 @@ function SavePlan({
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
             <Tile label="Still needed" value={masked(hide, needed, true)} />
             <Tile label="Weeks" value={weeks === null ? '—' : String(weeks)} />
-            <Tile label="Target payday" value={target ? target.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: target.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined }) : '—'} />
+            <Tile label="Target payday" value={target ? fmtDay(target) : '—'} />
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            Target assumes today is a payday ({plan.freq === 'semimonthly' ? 'paid the 1st & 15th' : plan.freq === 'monthly' ? 'paid the 1st' : `${plan.freq} pay`}).
+            {plan.schedule
+              ? 'Target is a real payday from your Pay Calendar.'
+              : `Target assumes today is a payday (${plan.freq === 'semimonthly' ? 'paid the 1st & 15th' : plan.freq === 'monthly' ? 'paid the 1st' : `${plan.freq} pay`}) — set your next payday in the Pay Calendar for exact dates.`}
           </p>
         </>
       )}

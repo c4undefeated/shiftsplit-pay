@@ -105,6 +105,26 @@ export interface StrategySettings {
   zbCategories: ZeroBasedCategory[];
 }
 
+/** One payday's one-off change: extra hours worked, or an exact take-home amount. */
+export type DateOverride = { kind: 'ot'; hours: number } | { kind: 'exact'; amount: number };
+
+export interface CalendarState {
+  /** ISO date (YYYY-MM-DD) of a known payday; null until the user sets one. */
+  nextPayday: string | null;
+  /** Which check in the cycle (Week A/B, rotation slot…) lands on `nextPayday`. */
+  anchorIndex: number;
+  /** Payday the Payday Action Plan is showing; null = the next upcoming payday. */
+  selected: string | null;
+  /** Per-date overrides keyed by ISO date. */
+  overrides: Record<string, DateOverride>;
+  /** Hourly rate for extra-hours math when not using the estimator (0 = use estimator rate). */
+  otRate: number;
+  otMultiplier: number;
+  /** Estimated tax % taken from extra pay when not using the estimator. */
+  otTaxPct: number;
+  open: boolean;
+}
+
 export interface AppState {
   version: 2;
   incomeMode: IncomeMode;
@@ -115,4 +135,5 @@ export interface AppState {
   cushion: number | null;
   strategy: StrategyId;
   settings: StrategySettings;
+  calendar: CalendarState;
 }

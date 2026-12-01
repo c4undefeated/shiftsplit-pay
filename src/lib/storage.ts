@@ -1,6 +1,8 @@
 import LZString from 'lz-string';
 import type { AppState, Bill, BillFrequency, ZeroBasedCategory } from './types';
 import { WEEKS_PER_PERIOD } from './frequency';
+import { isISODate } from './calendar';
+import type { CalendarState, DateOverride } from './types';
 
 export const STORAGE_KEY = 'shiftsplit-pay:v1';
 export const HASH_PREFIX = '#state=';
@@ -58,6 +60,34 @@ export function defaultState(): AppState {
       hvCapWeekly: 300,
       zbCategories: [cat('Groceries', 0, 'spend'), cat('Gas', 0, 'spend'), cat('Emergency Fund', 0, 'savings')],
     },
+    calendar: defaultCalendar(),
+  };
+}
+
+export function defaultCalendar(): CalendarState {
+  return { nextPayday: null, anchorIndex: 0, selected: null, overrides: {}, otRate: 0, otMultiplier: 1.5, otTaxPct: 22, open: true };
+}
+
+function sanitizeCalendar(raw: unknown): CalendarState {
+  const d = defaultCalendar();
+  if (!isObj(raw)) return d;
+  const overrides: Record<string, DateOverride> = {};
+  if (isObj(raw.overrides)) {
+    for (const [k, v] of Object.entries(raw.overrides).slice(0, 400)) {
+      if (!isISODate(k) || !isObj(v)) continue;
+      if (v.kind === 'ot' && typeof v.hours === 'number' && Number.isFinite(v.hours)) overrides[k] = { kind: 'ot', hours: Math.max(0, Math.min(200, v.hours)) };
+      else if (v.kind === 'exact' && typeof v.amount === 'number' && Number.isFinite(v.amount)) overrides[k] = { kind: 'exact', amount: Math.max(0, v.amount) };
+    }
+  }
+  return {
+    nextPayday: isISODate(raw.nextPayday) ? raw.nextPayday : null,
+    anchorIndex: Math.max(0, Math.min(50, Math.round(num(raw.anchorIndex, 0)))),
+    selected: isISODate(raw.selected) ? raw.selected : null,
+    overrides,
+    otRate: Math.max(0, num(raw.otRate, 0)),
+    otMultiplier: Math.max(1, num(raw.otMultiplier, 1.5)),
+    otTaxPct: Math.min(80, Math.max(0, num(raw.otTaxPct, 22))),
+    open: raw.open !== false,
   };
 }
 
@@ -230,6 +260,7 @@ export function sanitize(raw: unknown): AppState {
           }))
         : d.settings.zbCategories,
     },
+    calendar: sanitizeCalendar(raw.calendar),
   };
 }
 

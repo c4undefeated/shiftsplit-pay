@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { analyzePurchase, defaultCushion } from '../lib/afford';
+import { fmtDay } from '../lib/calendar';
 import { money, type Plan } from '../lib/plan';
 import { compressImage, deletePhoto, getPhoto, putPhoto, type Priority, type PrivateState, type WishItem } from '../lib/private';
 import { uid } from '../lib/storage';
@@ -195,6 +196,12 @@ export function WishlistSection({
                       <>
                         {r.status === 'dipsCushion' && <span className="mb-0.5 block text-amber-300">Cash covers it, but buying now dips into your {money(cushion, true)} cushion.</span>}
                         Safe Weekly Save: <strong className="text-emerald-300">{money(r.safeWeekly)}/wk</strong> • Ready in <strong className="text-white">{r.weeks} week{r.weeks === 1 ? '' : 's'}</strong>
+                        {r.targetDate && (
+                          <span className="mt-0.5 block text-slate-400">
+                            📅 Ready by <strong className="text-white">{fmtDay(r.targetDate)}</strong>
+                            {plan.schedule ? ' payday' : ''}
+                          </span>
+                        )}
                       </>
                     )}
                   </p>

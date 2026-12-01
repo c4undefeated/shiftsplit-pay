@@ -172,9 +172,16 @@ export function analyzePurchase(opts: {
     weeklySavings,
     safeWeekly,
     weeks,
-    targetDate: weeks === null ? null : paydayAfterWeeks(opts.plan.freq, weeks, opts.today ?? new Date()),
+    targetDate: weeks === null ? null : targetPayday(opts.plan, weeks, opts.today ?? new Date()),
     pctFunded: price > 0 ? Math.min(1, balance / price) : 0,
   };
+}
+
+/** Payday when the goal is reached: the real pay calendar if set, otherwise an estimate. */
+export function targetPayday(plan: Plan, weeks: number, today: Date): Date {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (plan.paydayOnOrAfter) return plan.paydayOnOrAfter(new Date(start.getFullYear(), start.getMonth(), start.getDate() + Math.max(0, weeks) * 7));
+  return paydayAfterWeeks(plan.freq, weeks, today);
 }
 
 /**
