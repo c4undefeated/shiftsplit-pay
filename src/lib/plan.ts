@@ -1,5 +1,5 @@
-import type { AppState, PayFrequency, StrategyId, StrategySettings } from './types';
-import { billMonthly, billPerPaycheck, DAYS_PER_PERIOD, PERIODS_PER_YEAR, scheduleToFrequency, WEEKS_PER_PERIOD } from './frequency';
+import type { AppState, PayFrequency, RotationSlot, StrategyId, StrategySettings, SwingIncome } from './types';
+import { billMonthly, billPerPaycheck, DAYS_PER_PERIOD, PERIODS_PER_YEAR, WEEKS_PER_PERIOD } from './frequency';
 import { estimatePaycheck, type PaystubResult } from './tax/engine';
 
 export interface StrategyMeta {
@@ -191,6 +191,36 @@ export function allocate(
   return { net, bills, savings, buffer, spend, unassigned, shortfall, segments, alerts };
 }
 
+// ---------- swing-shift rotations ----------
+
+export const ROTATIONS: { id: SwingIncome['rotation']; label: string; desc: string }[] = [
+  { id: '223', label: '2-2-3 Swing', desc: 'Panama / DuPont-style 14-day cycle: short and long checks alternate.' },
+  { id: '4on4off', label: '4-on / 4-off', desc: '8-day cycle: runs of 4-shift weeks then 3-shift weeks.' },
+  { id: 'custom', label: 'Custom Rotation', desc: 'Build your own short/long check sequence.' },
+];
+
+/**
+ * Sequence of short (S) / long (L) checks for one full repeat of the rotation.
+ * 4-on/4-off is simulated day by day over 56 days (the point where the 8-day
+ * rotation and 7-day week line up again), so the pattern matches real calendars.
+ */
+export function rotationSequence(sw: SwingIncome): RotationSlot[] {
+  if (sw.rotation === 'custom') return sw.customPattern.length ? sw.customPattern : ['S', 'L'];
+  if (sw.rotation === '4on4off') {
+    const daysPerCheck = sw.frequency === 'weekly' ? 7 : 14;
+    const shifts: number[] = [];
+    for (let start = 0; start < 56; start += daysPerCheck) {
+      let n = 0;
+      for (let d = start; d < start + daysPerCheck; d++) if (d % 8 < 4) n++;
+      shifts.push(n);
+    }
+    const avg = shifts.reduce((a, b) => a + b, 0) / shifts.length;
+    const seq = shifts.map((n): RotationSlot => (n > avg ? 'L' : 'S'));
+    return seq.includes('S') && seq.includes('L') ? seq : ['S', 'L'];
+  }
+  return ['S', 'L'];
+}
+
 // ---------- derived plan ----------
 
 export interface CheckSpec {
@@ -202,7 +232,10 @@ export interface CheckSpec {
 export interface Plan {
   freq: PayFrequency;
   periods: number;
+  /** True when checks follow a repeating multi-check pattern (alternating or swing). */
   alternating: boolean;
+  /** Index in `cycle` of this payday's check. */
+  startIndex: number;
   paystub: PaystubResult | null;
   /** Recurring cycle of checks (2 for alternating, 1 otherwise). */
   cycle: CheckSpec[];
@@ -233,24 +266,40 @@ export function buildPlan(state: AppState): Plan {
   let alternating = false;
   let volatile = false;
 
+  let startIndex = 0;
+
   if (state.incomeMode === 'known') {
     const k = state.known;
-    freq = scheduleToFrequency(k.schedule);
     const extra = Math.max(0, k.extra);
-    if (k.schedule === 'alternating') {
+    const spread = (a: number, b: number) => {
+      const hi = Math.max(a, b);
+      return hi > 0 && (hi - Math.min(a, b)) / hi > 0.1;
+    };
+    if (k.payMode === 'alternating') {
+      freq = 'weekly';
       alternating = true;
       cycle = [
         { key: 'A', label: k.labelA || 'Week A', net: Math.max(0, k.amountA) + extra },
         { key: 'B', label: k.labelB || 'Week B', net: Math.max(0, k.amountB) + extra },
       ];
-      const hi = Math.max(cycle[0].net, cycle[1].net);
-      const lo = Math.min(cycle[0].net, cycle[1].net);
-      volatile = hi > 0 && (hi - lo) / hi > 0.1;
-      current = cycle[k.currentWeek === 'B' ? 1 : 0];
+      volatile = spread(cycle[0].net, cycle[1].net);
+      startIndex = k.currentWeek === 'B' ? 1 : 0;
+    } else if (k.payMode === 'swing') {
+      const sw = k.swing;
+      freq = sw.frequency;
+      alternating = true;
+      const short = Math.max(0, sw.shortAmount) + extra;
+      const long = Math.max(0, sw.longAmount) + extra;
+      cycle = rotationSequence(sw).map((slot) =>
+        slot === 'S' ? { key: 'S', label: 'Short Rotation Check', net: short } : { key: 'L', label: 'Long Rotation Check', net: long },
+      );
+      volatile = spread(short, long);
+      startIndex = Math.max(0, cycle.findIndex((c) => c.key === sw.current));
     } else {
+      freq = k.schedule;
       cycle = [{ key: 'N', label: 'Paycheck', net: Math.max(0, k.amount) + extra }];
-      current = cycle[0];
     }
+    current = cycle[startIndex];
     if (k.override !== null && k.override > 0) {
       current = { key: 'override', label: 'This check (override)', net: k.override + extra };
       volatile = true;
@@ -262,7 +311,7 @@ export function buildPlan(state: AppState): Plan {
     const net = paystub.net + Math.max(0, e.extra);
     cycle = [{ key: 'N', label: 'Paycheck', net }];
     current = cycle[0];
-    volatile = e.payType === 'hourly' && e.otHours > 0;
+    volatile = e.payType === 'hourly' && (paystub.hours?.otHours ?? 0) > 0;
   }
 
   const periods = PERIODS_PER_YEAR[freq];
@@ -292,6 +341,7 @@ export function buildPlan(state: AppState): Plan {
     freq,
     periods,
     alternating,
+    startIndex,
     paystub,
     cycle,
     current,
@@ -388,8 +438,8 @@ export function fourWeekProjection(plan: Plan): WeekColumn[] {
   };
   const payWeeks = paydayWeeks[plan.freq];
   let idx = 0;
-  // For alternating, start the projection on the current week so Week 1 = this check.
-  const startOffset = plan.alternating && plan.current.key === 'B' ? 1 : 0;
+  // Start the projection on this payday's check so Week 1 = this check.
+  const startOffset = plan.startIndex;
   for (let w = 1; w <= 4; w++) {
     if (payWeeks.includes(w)) {
       const ci = (idx + startOffset) % plan.cycle.length;

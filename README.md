@@ -6,14 +6,19 @@ No backend, no accounts, no paid APIs — everything runs in the browser.
 ## Features
 
 - **Two income modes**
-  - *I Know My Take-Home*: Weekly, Biweekly, Semi-Monthly, Monthly, or **Alternating Week A / Week B** checks, a one-off "this check" override, and extra side/gig income.
-  - *Estimate My Check*: hourly (regular + overtime with editable multiplier, days worked) or annual salary, with 2026 Federal, FICA and **all 50 states + DC** income tax, pre-tax 401(k) and health deductions ($ or %), optional local tax %, and a paystub summary card.
+  - *I Know My Take-Home*, three modes:
+    - **Fixed / Steady** — same check every payday (Weekly, Biweekly, Semi-Monthly, Monthly).
+    - **Alternating** — Week A / Week B checks with your own labels (e.g. "36-Hr Week" / "48-Hr Week").
+    - **Swing / Rotating** — 2-2-3, 4-on/4-off (simulated against the real calendar) or a custom short/long pattern, on weekly or biweekly pay.
+    - Plus a one-off "this check" override and extra side/gig income.
+  - *Estimate My Check*: hourly or annual salary for a Weekly / Biweekly / Semi-Monthly / Monthly pay session. Enter total hours and **overtime auto-splits** after 40 hrs/week (biweekly: after 80 per check, or after 40 in each week), with a 1.5× / 2.0× / custom multiplier — or enter regular + OT hours manually. A breakdown line shows regular and overtime pay, then 2026 Federal, FICA and **all 50 states + DC** tax, pre-tax 401(k)/health deductions, optional local tax %, and a paystub card.
 - **2026 tax engine** (annualized paycheck method): federal standard deduction ($16,100 / $32,200 / $24,150) and 10–37% brackets; Social Security 6.2% to $184,500 + Medicare 1.45% (+0.9% over $200k); state flat/progressive tables with deductions, exemptions, credits and employee payroll taxes (CA SDI, NY/NJ/WA/OR/RI programs).
 - **Mixed-frequency bill builder**: weekly / biweekly / semi-monthly / monthly / yearly bills normalized to an exact per-paycheck set-aside, plus a rounded "cushion" override showing the buffer built per month and year.
 - **Savings strategies** with an automatic "Best Plan For Your Numbers" recommendation: Bills-First Leftover Split (with living-cash floor), Hill & Valley baseline, 50/30/20, 60/20/20, 70/20/10, 80/20 Pay Yourself First, and a Zero-Based allocator.
 - **Payday Action Plan** checklist with a daily safe-to-spend budget, a **4-week cash-flow** view (alternating A/B aware), annual projections and an allocation donut.
 - **Persistence & sync**: auto-saves to `localStorage`; **Copy Sync Link** puts the whole setup into a compressed `#state=` URL to open on another device; JSON export/import; reset.
-- Sample presets: Alternating Shift Worker, Hourly Overtime Worker, Biweekly Salaried.
+- Sample presets: Alternating Shift Worker, Swing Shift (2-2-3), Hourly Overtime Worker, Biweekly Salaried.
+- Saved data and sync links from earlier versions are migrated automatically.
 
 ## Develop
 

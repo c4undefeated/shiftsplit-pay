@@ -1,5 +1,6 @@
 import LZString from 'lz-string';
 import type { AppState, Bill, BillFrequency, ZeroBasedCategory } from './types';
+import { WEEKS_PER_PERIOD } from './frequency';
 
 export const STORAGE_KEY = 'shiftsplit-pay:v1';
 export const HASH_PREFIX = '#state=';
@@ -12,22 +13,29 @@ const cat = (name: string, amount: number, kind: ZeroBasedCategory['kind']): Zer
 
 export function defaultState(): AppState {
   return {
-    version: 1,
+    version: 2,
     incomeMode: 'known',
     known: {
+      payMode: 'fixed',
       schedule: 'weekly',
       amount: 0,
       amountA: 0,
       amountB: 0,
-      labelA: 'Short Week',
-      labelB: 'Long Week',
+      labelA: 'Week A (Shorter)',
+      labelB: 'Week B (Longer)',
       currentWeek: 'A',
       override: null,
       extra: 0,
+      swing: { rotation: '223', frequency: 'weekly', shortAmount: 0, longAmount: 0, current: 'S', customPattern: ['S', 'L'] },
     },
     estimate: {
       payType: 'hourly',
       rate: 20,
+      hoursMode: 'auto',
+      totalHours: 40,
+      otRule: 'period',
+      week1Hours: 40,
+      week2Hours: 40,
       regHours: 40,
       otHours: 0,
       otMultiplier: 1.5,
@@ -53,11 +61,12 @@ export function defaultState(): AppState {
   };
 }
 
-export type PresetId = 'alternating' | 'hourlyOT' | 'biweeklySalary';
+export type PresetId = 'alternating' | 'swing' | 'hourlyOT' | 'biweeklySalary';
 
 export const PRESETS: { id: PresetId; label: string; desc: string }[] = [
-  { id: 'alternating', label: 'Alternating Shift Worker', desc: '3-day / 4-day rotation, $612 & $868 checks' },
-  { id: 'hourlyOT', label: 'Hourly Overtime Worker', desc: '$24/hr, 40 + 8 OT, North Carolina' },
+  { id: 'alternating', label: 'Alternating Shift Worker', desc: 'Week A / Week B checks of $612 & $868' },
+  { id: 'swing', label: 'Swing Shift (2-2-3)', desc: '2-2-3 rotation, weekly pay, $1,020 & $1,410 checks' },
+  { id: 'hourlyOT', label: 'Hourly Overtime Worker', desc: '$24/hr, 48 hrs/week (8 auto OT), North Carolina' },
   { id: 'biweeklySalary', label: 'Biweekly Salaried', desc: '$72k salary, California, 5% 401k' },
 ];
 
@@ -65,7 +74,7 @@ export function presetState(id: PresetId): AppState {
   const s = defaultState();
   if (id === 'alternating') {
     s.incomeMode = 'known';
-    s.known = { ...s.known, schedule: 'alternating', amountA: 612, amountB: 868, labelA: 'Short Week (3 shifts)', labelB: 'Long Week (4 shifts)', currentWeek: 'A' };
+    s.known = { ...s.known, payMode: 'alternating', amountA: 612, amountB: 868, currentWeek: 'A' };
     s.bills = [
       bill('Rent', 1150, 'monthly'),
       bill('Car Payment', 385, 'monthly'),
@@ -78,9 +87,23 @@ export function presetState(id: PresetId): AppState {
     s.cushion = 500;
     s.strategy = 'billsFirst';
     s.settings.floorWeekly = 85;
+  } else if (id === 'swing') {
+    s.incomeMode = 'known';
+    s.known = { ...s.known, payMode: 'swing', swing: { ...s.known.swing, rotation: '223', frequency: 'weekly', shortAmount: 1020, longAmount: 1410, current: 'S' } };
+    s.bills = [
+      bill('Mortgage', 1780, 'monthly'),
+      bill('Truck Payment', 560, 'monthly'),
+      bill('Auto Insurance', 1320, 'yearly'),
+      bill('Phone', 90, 'monthly'),
+      bill('Utilities', 210, 'monthly'),
+      bill('Internet', 70, 'monthly'),
+      bill('Daycare', 450, 'biweekly'),
+    ];
+    s.strategy = 'hillValley';
+    s.settings.hvCapWeekly = 275;
   } else if (id === 'hourlyOT') {
     s.incomeMode = 'estimate';
-    s.estimate = { ...s.estimate, payType: 'hourly', rate: 24, regHours: 40, otHours: 8, otMultiplier: 1.5, days: 5, frequency: 'weekly', filing: 'single', state: 'NC', retirement: { value: 3, unit: '%' }, health: { value: 28, unit: '$' } };
+    s.estimate = { ...s.estimate, payType: 'hourly', rate: 24, hoursMode: 'auto', totalHours: 48, otMultiplier: 1.5, days: 5, frequency: 'weekly', filing: 'single', state: 'NC', retirement: { value: 3, unit: '%' }, health: { value: 28, unit: '$' } };
     s.bills = [
       bill('Rent', 1300, 'monthly'),
       bill('Car Payment', 420, 'monthly'),
@@ -128,14 +151,23 @@ export function sanitize(raw: unknown): AppState {
   const k = isObj(raw.known) ? raw.known : {};
   const e = isObj(raw.estimate) ? raw.estimate : {};
   const st = isObj(raw.settings) ? raw.settings : {};
+  const legacy = raw.version !== 2;
   const ded = (v: unknown, def: { value: number; unit: '$' | '%' }) =>
     isObj(v) ? { value: num(v.value, def.value), unit: str(v.unit, ['$', '%'] as const, def.unit) } : def;
 
+  const sw = isObj(k.swing) ? k.swing : {};
+  const frequency = str(e.frequency, PAY, d.estimate.frequency);
+  // v1 stored manual regular/OT hours per WEEK; v2 stores them per pay session.
+  const hrsScale = legacy ? WEEKS_PER_PERIOD[frequency] : 1;
+  const slots = (v: unknown) =>
+    Array.isArray(v) ? v.filter((x): x is 'S' | 'L' => x === 'S' || x === 'L').slice(0, 26) : null;
+
   return {
-    version: 1,
+    version: 2,
     incomeMode: str(raw.incomeMode, ['known', 'estimate'] as const, d.incomeMode),
     known: {
-      schedule: str(k.schedule, [...PAY, 'alternating'] as const, d.known.schedule),
+      payMode: k.schedule === 'alternating' ? 'alternating' : str(k.payMode, ['fixed', 'alternating', 'swing'] as const, d.known.payMode),
+      schedule: str(k.schedule, PAY, d.known.schedule),
       amount: num(k.amount, d.known.amount),
       amountA: num(k.amountA, d.known.amountA),
       amountB: num(k.amountB, d.known.amountB),
@@ -144,16 +176,30 @@ export function sanitize(raw: unknown): AppState {
       currentWeek: str(k.currentWeek, ['A', 'B'] as const, 'A'),
       override: typeof k.override === 'number' && Number.isFinite(k.override) ? k.override : null,
       extra: num(k.extra, 0),
+      swing: {
+        rotation: str(sw.rotation, ['223', '4on4off', 'custom'] as const, d.known.swing.rotation),
+        frequency: str(sw.frequency, ['weekly', 'biweekly'] as const, d.known.swing.frequency),
+        shortAmount: num(sw.shortAmount, 0),
+        longAmount: num(sw.longAmount, 0),
+        current: str(sw.current, ['S', 'L'] as const, 'S'),
+        customPattern: slots(sw.customPattern) ?? d.known.swing.customPattern,
+      },
     },
     estimate: {
       payType: str(e.payType, ['hourly', 'salary'] as const, d.estimate.payType),
       rate: num(e.rate, d.estimate.rate),
-      regHours: num(e.regHours, d.estimate.regHours),
-      otHours: num(e.otHours, d.estimate.otHours),
+      // Old saves used separate regular/OT fields: keep them in manual mode so nothing changes.
+      hoursMode: legacy && !('hoursMode' in e) ? 'manual' : str(e.hoursMode, ['auto', 'manual'] as const, d.estimate.hoursMode),
+      totalHours: num(e.totalHours, legacy ? (num(e.regHours, 40) + num(e.otHours, 0)) * hrsScale : d.estimate.totalHours),
+      otRule: str(e.otRule, ['period', 'perWeek'] as const, 'period'),
+      week1Hours: num(e.week1Hours, 40),
+      week2Hours: num(e.week2Hours, 40),
+      regHours: num(e.regHours, d.estimate.regHours) * hrsScale,
+      otHours: num(e.otHours, d.estimate.otHours) * hrsScale,
       otMultiplier: num(e.otMultiplier, d.estimate.otMultiplier),
       days: num(e.days, d.estimate.days),
       salary: num(e.salary, d.estimate.salary),
-      frequency: str(e.frequency, PAY, d.estimate.frequency),
+      frequency,
       filing: str(e.filing, ['single', 'married', 'hoh'] as const, d.estimate.filing),
       state: typeof e.state === 'string' && /^[A-Z]{2}$/.test(e.state) ? e.state : d.estimate.state,
       retirement: ded(e.retirement, d.estimate.retirement),
