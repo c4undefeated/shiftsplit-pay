@@ -4,6 +4,7 @@
  * NOT part of AppState, so it is never included in sync links or JSON exports.
  */
 import type { BillFrequency } from './types';
+import { isISODate } from './calendar';
 
 export const PRIVATE_KEY = 'shiftsplit-pay:private:v1';
 
@@ -17,7 +18,15 @@ export interface WishItem {
   createdAt: number;
   /** True when a photo is stored in IndexedDB under this item's id. */
   hasPhoto: boolean;
+  /** Money set aside for this item (Save Fresh): starting amount + logged progress. */
+  saved: number;
+  /** ISO date the user wants it by; null = no deadline. */
+  targetDate: string | null;
+  /** Logged set-asides, newest last. */
+  log: { date: string; amount: number }[];
 }
+
+export type FundingMode = 'fresh' | 'existing';
 
 export interface PrivateState {
   version: 1;
@@ -25,7 +34,9 @@ export interface PrivateState {
   hideBalance: boolean;
   affordTab: 'bill' | 'purchase';
   newBill: { name: string; amount: number; frequency: BillFrequency };
-  purchase: { name: string; price: number; cushion: number | null };
+  purchase: { name: string; price: number; cushion: number | null; alreadySaved: number; targetDate: string | null; goalSavePct: number };
+  /** Save Fresh (default) leaves the main savings balance untouched; Existing draws on it. */
+  fundingMode: FundingMode;
   /** % of the weekly savings slice put toward a purchase (10–100). */
   savePct: number;
   wishlist: WishItem[];
@@ -38,7 +49,8 @@ export function defaultPrivate(): PrivateState {
     hideBalance: false,
     affordTab: 'bill',
     newBill: { name: '', amount: 0, frequency: 'monthly' },
-    purchase: { name: '', price: 0, cushion: null },
+    purchase: { name: '', price: 0, cushion: null, alreadySaved: 0, targetDate: null, goalSavePct: 100 },
+    fundingMode: 'fresh',
     savePct: 35,
     wishlist: [],
   };
@@ -69,7 +81,11 @@ export function sanitizePrivate(raw: unknown): PrivateState {
       name: text(pu.name),
       price: num(pu.price, 0),
       cushion: typeof pu.cushion === 'number' && Number.isFinite(pu.cushion) ? pu.cushion : null,
+      alreadySaved: Math.max(0, num(pu.alreadySaved, 0)),
+      targetDate: isISODate(pu.targetDate) ? pu.targetDate : null,
+      goalSavePct: Math.min(100, Math.max(0, Math.round(num(pu.goalSavePct, 100) / 5) * 5)),
     },
+    fundingMode: raw.fundingMode === 'existing' ? 'existing' : 'fresh',
     savePct: Math.min(100, Math.max(10, num(raw.savePct, 35))),
     wishlist: Array.isArray(raw.wishlist)
       ? raw.wishlist.filter(isObj).slice(0, 200).map((w) => ({
@@ -79,6 +95,15 @@ export function sanitizePrivate(raw: unknown): PrivateState {
           priority: (PRIO as readonly unknown[]).includes(w.priority) ? (w.priority as Priority) : 'medium',
           createdAt: num(w.createdAt, Date.now()),
           hasPhoto: w.hasPhoto === true,
+          saved: Math.max(0, num(w.saved, 0)),
+          targetDate: isISODate(w.targetDate) ? w.targetDate : null,
+          log: Array.isArray(w.log)
+            ? w.log
+                .filter(isObj)
+                .filter((l) => isISODate(l.date) && typeof l.amount === 'number' && Number.isFinite(l.amount))
+                .slice(-200)
+                .map((l) => ({ date: l.date as string, amount: l.amount as number }))
+            : [],
         }))
       : [],
   };

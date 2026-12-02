@@ -1,6 +1,7 @@
-import type { AppState, PayFrequency, RotationSlot, StrategyId, StrategySettings, SwingIncome } from './types';
+import type { AppState, DateOverride, PayFrequency, RotationSlot, StrategyId, StrategySettings, SwingIncome } from './types';
+import { fromISO, paydayOn, paydayOnOrAfter, sameDay, snapAnchor, startOfDay, toISO, type Payday, type PaySchedule } from './calendar';
 import { billMonthly, billPerPaycheck, DAYS_PER_PERIOD, PERIODS_PER_YEAR, WEEKS_PER_PERIOD } from './frequency';
-import { estimatePaycheck, type PaystubResult } from './tax/engine';
+import { estimatePaycheck, splitHours, type PaystubResult } from './tax/engine';
 
 export interface StrategyMeta {
   id: StrategyId;
@@ -186,6 +187,34 @@ export function allocate(
     }
   }
 
+  // Every percentage rule protects the minimum living floor (Bills-First and Zero-Based handle it themselves).
+  if (strategy !== 'billsFirst' && strategy !== 'zeroBased') {
+    const want = Math.min(Math.max(0, s.floorWeekly) * weeks, leftover);
+    let need = want - spend;
+    if (need > 0.005) {
+      let moved = 0;
+      const take = (tone: 'buffer' | 'savings') => {
+        for (const seg of segments) {
+          if (need <= 0.005 || seg.tone !== tone) continue;
+          const t = Math.min(seg.amount, need);
+          seg.amount -= t;
+          need -= t;
+          moved += t;
+        }
+      };
+      take('buffer');
+      take('savings');
+      const fromBuffer = Math.min(buffer, moved);
+      buffer -= fromBuffer;
+      savings -= moved - fromBuffer;
+      spend += moved;
+      if (moved > 0.005) {
+        segments.push({ label: 'Living floor top-up', amount: moved, tone: 'spend' });
+        alerts.push(`Living floor protected: moved ${money(moved)} into living cash so you keep at least ${money(want)} this check.`);
+      }
+    }
+  }
+
   if (shortfall > 0.005) alerts.unshift(`Bills need ${money(billSetAside)} but this check is only ${money(net)} — short ${money(shortfall)}.`);
 
   return { net, bills, savings, buffer, spend, unassigned, shortfall, segments, alerts };
@@ -256,12 +285,59 @@ export interface Plan {
   annual: { net: number; bills: number; savings: number; buffer: number; spend: number };
   monthly: { net: number; bills: number; savings: number; buffer: number; spend: number };
   annualTax: number;
+  // ---- pay calendar ----
+  /** Payday schedule (null until the user sets a next payday; semi-monthly works without one). */
+  schedule: PaySchedule | null;
+  /** Next payday on or after today. */
+  upcoming: Payday | null;
+  /** Payday the Payday Action Plan is showing (defaults to `upcoming`). */
+  selected: Payday | null;
+  viewingUpcoming: boolean;
+  /** Override applied to the selected payday, if any. */
+  currentOverride: DateOverride | null;
+  /** Baseline (scheduled) check for the selected payday. */
+  baseCurrent: CheckSpec;
+  /** Scheduled check, take-home after any override, and the override for a payday. */
+  checkFor: (p: Payday) => { base: CheckSpec; net: number; override: DateOverride | null };
+  /** Extra take-home from working `hours` extra hours on one check. */
+  otPreview: (hours: number) => OtPreview;
+  /** First payday on/after a date, from the real schedule (null without one). */
+  paydayOnOrAfter: ((d: Date) => Date) | null;
+  strategy: StrategyId;
+  /** Minimum weekly living floor actually in force. */
+  floor: { auto: number; active: number; mode: 'auto' | 'custom'; foodGuard: boolean; shortLeftoverWeekly: number };
+  /** Strategy settings with the active floor applied (use for any allocate() call). */
+  effSettings: StrategySettings;
 }
 
-export function buildPlan(state: AppState): Plan {
+/** Bills that already cover food or fuel (so the living floor shouldn't count them twice). */
+export const FOOD_BILL = /\b(groceries|grocery|food|gas)\b/i;
+
+/**
+ * Auto floor: 35% of the cash left after bills on the smallest check (per week),
+ * at least $50 but never more than 75% of that leftover; −40% if food/gas is already a bill.
+ */
+export function autoFloor(shortLeftoverWeekly: number, foodGuard: boolean): number {
+  const L = Math.max(0, shortLeftoverWeekly);
+  let v = Math.min(Math.max(0.35 * L, 50), 0.75 * L);
+  if (foodGuard) v *= 0.6;
+  return Math.round(Math.max(0, v));
+}
+
+export interface OtPreview {
+  hours: number;
+  rate: number;
+  multiplier: number;
+  gross: number;
+  net: number;
+  /** True when taxes come from the full 2026 tax engine (estimator, hourly). */
+  exactTax: boolean;
+  taxPct: number;
+}
+
+export function buildPlan(state: AppState, today: Date = new Date()): Plan {
   let freq: PayFrequency;
   let cycle: CheckSpec[];
-  let current: CheckSpec;
   let paystub: PaystubResult | null = null;
   let alternating = false;
   let volatile = false;
@@ -299,20 +375,72 @@ export function buildPlan(state: AppState): Plan {
       freq = k.schedule;
       cycle = [{ key: 'N', label: 'Paycheck', net: Math.max(0, k.amount) + extra }];
     }
-    current = cycle[startIndex];
-    if (k.override !== null && k.override > 0) {
-      current = { key: 'override', label: 'This check (override)', net: k.override + extra };
-      volatile = true;
-    }
   } else {
     const e = state.estimate;
     freq = e.frequency;
     paystub = estimatePaycheck(e);
     const net = paystub.net + Math.max(0, e.extra);
     cycle = [{ key: 'N', label: 'Paycheck', net }];
-    current = cycle[0];
     volatile = e.payType === 'hourly' && (paystub.hours?.otHours ?? 0) > 0;
   }
+
+  // ---------- pay calendar: which payday, which check, which override ----------
+  const cal = state.calendar;
+  const day0 = startOfDay(today);
+  const extraIncome = Math.max(0, state.incomeMode === 'known' ? state.known.extra : state.estimate.extra);
+  let schedule: PaySchedule | null = null;
+  if (cal.nextPayday) schedule = { freq, anchor: snapAnchor(fromISO(cal.nextPayday), freq), anchorIndex: cal.anchorIndex, cycleLen: cycle.length, today: day0 };
+  else if (freq === 'semimonthly') schedule = { freq, anchor: snapAnchor(day0, freq), anchorIndex: startIndex, cycleLen: cycle.length, today: day0 };
+
+  let upcoming: Payday | null = null;
+  let selected: Payday | null = null;
+  if (schedule) {
+    upcoming = paydayOnOrAfter(schedule, day0);
+    startIndex = upcoming.index;
+    if (cal.selected) selected = paydayOn(schedule, fromISO(cal.selected));
+    selected ??= upcoming;
+  }
+  const viewingUpcoming = !selected || !upcoming || sameDay(selected.date, upcoming.date);
+
+  const otPreview = (hours: number): OtPreview => {
+    hours = Math.max(0, hours);
+    const e = state.estimate;
+    if (state.incomeMode === 'estimate' && e.payType === 'hourly' && paystub) {
+      const h = splitHours(e);
+      const alt = estimatePaycheck({ ...e, hoursMode: 'manual', regHours: h.regHours, otHours: h.otHours + hours });
+      const gross = alt.gross - paystub.gross;
+      const net = alt.net - paystub.net;
+      return { hours, rate: paystub.hourlyRate, multiplier: e.otMultiplier || 1.5, gross, net, exactTax: true, taxPct: gross > 0 ? (1 - net / gross) * 100 : 0 };
+    }
+    const rate = cal.otRate > 0 ? cal.otRate : state.incomeMode === 'estimate' ? (e.payType === 'hourly' ? e.rate : e.salary / 2080) : 0;
+    const multiplier = cal.otMultiplier || 1.5;
+    const gross = hours * rate * multiplier;
+    return { hours, rate, multiplier, gross, net: gross * (1 - cal.otTaxPct / 100), exactTax: false, taxPct: cal.otTaxPct };
+  };
+
+  const checkFor = (p: Payday) => {
+    const base = cycle[p.index] ?? cycle[0];
+    const override = cal.overrides[toISO(p.date)] ?? null;
+    let net = base.net;
+    if (override?.kind === 'exact') net = Math.max(0, override.amount) + extraIncome;
+    else if (override?.kind === 'ot') net = base.net + otPreview(override.hours).net;
+    return { base, net, override };
+  };
+
+  const baseCurrent = cycle[selected ? selected.index : startIndex] ?? cycle[0];
+  let current: CheckSpec = baseCurrent;
+  let currentOverride: DateOverride | null = null;
+  if (selected) {
+    const c = checkFor(selected);
+    currentOverride = c.override;
+    if (c.override) current = { ...baseCurrent, label: `${baseCurrent.label} ${c.override.kind === 'ot' ? '+ OT' : '(custom)'}`, net: c.net };
+  }
+  // The legacy one-off "this check" override still applies to the next payday when no date override is set.
+  if (!currentOverride && viewingUpcoming && state.incomeMode === 'known' && state.known.override !== null && state.known.override > 0) {
+    current = { key: 'override', label: 'This check (override)', net: state.known.override + extraIncome };
+    currentOverride = { kind: 'exact', amount: state.known.override };
+  }
+  if (currentOverride) volatile = true;
 
   const periods = PERIODS_PER_YEAR[freq];
   const billsExact = state.bills.reduce((sum, b) => sum + billPerPaycheck(b.amount, b.frequency, freq), 0);
@@ -321,7 +449,17 @@ export function buildPlan(state: AppState): Plan {
   const cushionPerCheck = setAside - billsExact;
   const avgNet = cycle.reduce((s, c) => s + c.net, 0) / cycle.length;
 
-  const alloc = (net: number) => allocate(net, setAside, freq, state.strategy, state.settings);
+  // ---------- minimum weekly living floor (auto or custom) ----------
+  const weeksPer = WEEKS_PER_PERIOD[freq];
+  const smallestNet = Math.min(...cycle.map((c) => c.net));
+  const shortLeftoverWeekly = (smallestNet - setAside) / weeksPer;
+  const foodGuard = state.bills.some((b) => FOOD_BILL.test(b.name));
+  const auto = autoFloor(shortLeftoverWeekly, foodGuard);
+  const floorMode = state.settings.floorMode;
+  const activeFloor = floorMode === 'custom' ? Math.max(0, state.settings.floorWeekly) : auto;
+  const effSettings: StrategySettings = { ...state.settings, floorWeekly: activeFloor };
+
+  const alloc = (net: number) => allocate(net, setAside, freq, state.strategy, effSettings);
   const cycleAllocs = cycle.map((c) => alloc(c.net));
   const currentAlloc = alloc(current.net);
 
@@ -361,6 +499,18 @@ export function buildPlan(state: AppState): Plan {
     annual,
     monthly,
     annualTax: paystub ? paystub.totalTax * paystub.periods : 0,
+    schedule,
+    upcoming,
+    selected,
+    viewingUpcoming,
+    currentOverride,
+    baseCurrent,
+    checkFor,
+    otPreview,
+    paydayOnOrAfter: schedule ? (d: Date) => paydayOnOrAfter(schedule!, d).date : null,
+    strategy: state.strategy,
+    floor: { auto, active: activeFloor, mode: floorMode, foodGuard, shortLeftoverWeekly },
+    effSettings,
   };
 }
 

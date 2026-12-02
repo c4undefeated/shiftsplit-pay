@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { AppState, EstimateIncome, KnownIncome, StrategySettings } from './lib/types';
+import type { AppState, CalendarState, EstimateIncome, KnownIncome, StrategySettings } from './lib/types';
+import { toISO } from './lib/calendar';
 import { buildPlan } from './lib/plan';
 import { clearHash, defaultState, loadLocal, presetState, readHashState, saveLocal } from './lib/storage';
 import { Header } from './components/Header';
@@ -84,6 +85,24 @@ export default function App() {
   const setKnown = (p: Partial<KnownIncome>) => setState((s) => ({ ...s, known: { ...s.known, ...p } }));
   const setEstimate = (p: Partial<EstimateIncome>) => setState((s) => ({ ...s, estimate: { ...s.estimate, ...p } }));
   const setSettings = (p: Partial<StrategySettings>) => setState((s) => ({ ...s, settings: { ...s.settings, ...p } }));
+  const setCalendar = useCallback((p: Partial<CalendarState>) => setState((s) => ({ ...s, calendar: { ...s.calendar, ...p } })), []);
+  const setAnchor = (iso: string, index: number) => {
+    setState((s) => {
+      const next = { ...s, calendar: { ...s.calendar, nextPayday: iso, anchorIndex: index, selected: null } };
+      // Keep the "which check is this payday" toggles in step with the calendar.
+      const key = plan.cycle[index]?.key;
+      if (s.incomeMode === 'known' && s.known.payMode === 'alternating' && (key === 'A' || key === 'B')) next.known = { ...s.known, currentWeek: key };
+      if (s.incomeMode === 'known' && s.known.payMode === 'swing' && (key === 'S' || key === 'L')) next.known = { ...s.known, swing: { ...s.known.swing, current: key } };
+      return next;
+    });
+    notify('Pay calendar updated.');
+  };
+  // Toggling "this payday is Week B" re-anchors the calendar on the next payday.
+  const onPickCurrent = (index: number) => {
+    if (!state.calendar.nextPayday || !plan.upcoming) return;
+    const iso = toISO(plan.upcoming.date);
+    setState((s) => ({ ...s, calendar: { ...s.calendar, nextPayday: iso, anchorIndex: index } }));
+  };
 
   return (
     <div className="min-h-screen pb-[calc(8.75rem+env(safe-area-inset-bottom))] lg:pb-0">
@@ -125,6 +144,10 @@ export default function App() {
               estimate={state.estimate}
               setEstimate={setEstimate}
               plan={plan}
+              cal={state.calendar}
+              setCalendar={setCalendar}
+              setAnchor={setAnchor}
+              onPickCurrent={onPickCurrent}
             />
             <BillsSection
               bills={state.bills}
@@ -134,7 +157,7 @@ export default function App() {
               plan={plan}
             />
             <div className="lg:hidden">
-              <PaydayCard plan={plan} />
+              <PaydayCard plan={plan} onBackToNext={() => setCalendar({ selected: null })} onOpenCalendar={() => { setCalendar({ open: true }); setTimeout(() => document.getElementById('pay-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }} />
             </div>
             <SavingsSection
               strategy={state.strategy}
@@ -146,7 +169,7 @@ export default function App() {
           </div>
           <aside className="hidden lg:block">
             <div className="sticky top-[7.5rem] space-y-5">
-              <PaydayCard plan={plan} />
+              <PaydayCard id="payday-desktop" plan={plan} onBackToNext={() => setCalendar({ selected: null })} onOpenCalendar={() => { setCalendar({ open: true }); setTimeout(() => document.getElementById('pay-calendar')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }} />
             </div>
           </aside>
         </div>
@@ -161,10 +184,10 @@ export default function App() {
             plan={plan}
             priv={priv}
             setPriv={setPriv}
-            setFloor={(floorWeekly) => setSettings({ floorWeekly })}
-            onSaveWish={(name, price) => {
-              setPriv((p) => ({ wishlist: [...p.wishlist, { id: uid(), name, price, priority: 'medium', createdAt: Date.now(), hasPhoto: false }] }));
-              notify(`Saved “${name}” to your private wishlist.`);
+            setSettings={setSettings}
+            onSaveWish={(d) => {
+              setPriv((p) => ({ wishlist: [...p.wishlist, { id: uid(), name: d.name, price: d.price, priority: 'medium', createdAt: Date.now(), hasPhoto: false, saved: d.saved, targetDate: d.targetDate, log: [] }] }));
+              notify(`Saved “${d.name}” to your private wishlist.`);
             }}
           />
         </div>
@@ -176,7 +199,7 @@ export default function App() {
             setPriv={setPriv}
             notify={notify}
             onCheck={(item) => {
-              setPriv((p) => ({ affordTab: 'purchase', purchase: { ...p.purchase, name: item.name, price: item.price } }));
+              setPriv((p) => ({ affordTab: 'purchase', purchase: { ...p.purchase, name: item.name, price: item.price, alreadySaved: item.saved, targetDate: item.targetDate } }));
               scrollTo('afford');
             }}
           />
