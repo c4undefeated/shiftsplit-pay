@@ -3,9 +3,9 @@ import type { AppState, BillFrequency, StrategySettings } from '../lib/types';
 import { FloorField } from './FloorField';
 import type { PrivateState } from '../lib/private';
 import { analyzeNewBill, analyzePurchase, checkName, defaultCushion, planGoal, type CheckImpact, type Verdict } from '../lib/afford';
-import { BILL_FREQ_LABEL, PERIOD_NOUN } from '../lib/frequency';
+import { BILL_FREQ_LABEL, PERIOD_NOUN, WEEKS_PER_PERIOD } from '../lib/frequency';
 import { fmtDay, fromISO } from '../lib/calendar';
-import { FundingToggle, GoalPanel, TargetDatePicker } from './GoalPlanner';
+import { FundingToggle, GoalPanel, GoalSplitPanel, TargetDatePicker } from './GoalPlanner';
 import { money, pct, type Plan } from '../lib/plan';
 import { Card, Field, MoneyField, NumberInput, SectionTitle, Select, Slider } from './ui';
 import { masked, PrivateBalanceField } from './PrivateBalance';
@@ -247,6 +247,8 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
     () => (pu.targetDate && remaining > 0 ? planGoal({ plan, remaining, target: fromISO(pu.targetDate) }) : null),
     [plan, remaining, pu.targetDate],
   );
+  // requiredPerPaycheck = remaining ÷ paydays until the target date (or the safe weekly pace without one).
+  const perPaycheck = goal ? (goal.count > 0 ? remaining / goal.count : remaining) : r.weeks !== null ? r.safeWeekly * WEEKS_PER_PERIOD[plan.freq] : 0;
   const item = pu.name.trim() || 'this item';
   const inWishlist = priv.wishlist.some((w) => w.name.trim().toLowerCase() === pu.name.trim().toLowerCase() && Math.abs(w.price - pu.price) < 0.01);
 
@@ -327,7 +329,7 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
             <div role="status" className="rounded-2xl bg-rose-500/10 p-4 ring-1 ring-rose-500/40">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-500 px-3 py-1 text-sm font-bold text-white">✕ Not yet</span>
               <p className="mt-2 text-sm text-slate-300">
-                Amount still needed to buy {item} and keep your cushion: <strong className="text-white">{masked(hide, r.needed)}</strong>.
+                Amount still needed for {item}: <strong className="text-white">{masked(hide, r.needed)}</strong> — only savings above your {money(cushion, true)} cushion count toward it.
               </p>
             </div>
           )}
@@ -339,6 +341,15 @@ function PurchaseTab({ plan, priv, setPriv, onSaveWish }: { plan: Plan; priv: Pr
                 <GoalPanel g={goal} plan={plan} onPickDate={(targetDate) => set({ targetDate })} />
               ) : (
                 <SavePlan hide={hide && !fresh} plan={plan} priv={priv} setPriv={setPriv} needed={r.needed} safeWeekly={r.safeWeekly} weeklySavings={r.weeklySavings} weeks={r.weeks} target={r.targetDate} />
+              )}
+              {perPaycheck > 0.005 && (
+                <GoalSplitPanel
+                  plan={plan}
+                  perPaycheck={perPaycheck}
+                  savePct={pu.goalSavePct}
+                  onChange={(goalSavePct) => set({ goalSavePct })}
+                  source={goal ? `${money(remaining)} ÷ ${goal.count} payday${goal.count === 1 ? '' : 's'} until your target date` : 'your safe weekly save pace — pick a target date to set it exactly'}
+                />
               )}
             </>
           )}

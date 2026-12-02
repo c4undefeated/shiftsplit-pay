@@ -34,7 +34,7 @@ export interface PrivateState {
   hideBalance: boolean;
   affordTab: 'bill' | 'purchase';
   newBill: { name: string; amount: number; frequency: BillFrequency };
-  purchase: { name: string; price: number; cushion: number | null; alreadySaved: number; targetDate: string | null };
+  purchase: { name: string; price: number; cushion: number | null; alreadySaved: number; targetDate: string | null; goalSavePct: number };
   /** Save Fresh (default) leaves the main savings balance untouched; Existing draws on it. */
   fundingMode: FundingMode;
   /** % of the weekly savings slice put toward a purchase (10–100). */
@@ -49,7 +49,7 @@ export function defaultPrivate(): PrivateState {
     hideBalance: false,
     affordTab: 'bill',
     newBill: { name: '', amount: 0, frequency: 'monthly' },
-    purchase: { name: '', price: 0, cushion: null, alreadySaved: 0, targetDate: null },
+    purchase: { name: '', price: 0, cushion: null, alreadySaved: 0, targetDate: null, goalSavePct: 100 },
     fundingMode: 'fresh',
     savePct: 35,
     wishlist: [],
@@ -83,6 +83,7 @@ export function sanitizePrivate(raw: unknown): PrivateState {
       cushion: typeof pu.cushion === 'number' && Number.isFinite(pu.cushion) ? pu.cushion : null,
       alreadySaved: Math.max(0, num(pu.alreadySaved, 0)),
       targetDate: isISODate(pu.targetDate) ? pu.targetDate : null,
+      goalSavePct: Math.min(100, Math.max(0, Math.round(num(pu.goalSavePct, 100) / 5) * 5)),
     },
     fundingMode: raw.fundingMode === 'existing' ? 'existing' : 'fresh',
     savePct: Math.min(100, Math.max(10, num(raw.savePct, 35))),

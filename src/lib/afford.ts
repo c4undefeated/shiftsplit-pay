@@ -160,7 +160,9 @@ export function analyzePurchase(opts: {
   const cushion = Math.max(0, opts.cushion);
   const weeklySavings = Math.max(0, weeklySavingsSlice(opts.plan));
   const safeWeekly = (weeklySavings * Math.min(100, Math.max(0, opts.savePct))) / 100;
-  const available = balance - cushion;
+  // The cushion only limits how much of the CURRENT balance can be spent; it is never
+  // added on top of the price (a $330 item never needs $330 + cushion).
+  const available = Math.max(0, balance - cushion);
   const needed = Math.max(0, price - available);
   const weeks = needed <= 0 ? 0 : safeWeekly > 0 ? Math.ceil(needed / safeWeekly - 1e-9) : null;
   const status: PurchaseStatus = price <= 0 ? 'empty' : price <= available ? 'buyNow' : price <= balance ? 'dipsCushion' : 'notYet';
@@ -168,7 +170,7 @@ export function analyzePurchase(opts: {
     status,
     available,
     balanceAfter: balance - price,
-    cushionDip: Math.max(0, price - Math.max(0, available)),
+    cushionDip: Math.max(0, price - available),
     needed,
     weeklySavings,
     safeWeekly,
@@ -367,4 +369,89 @@ export function earliestComfortableDate(plan: Plan, remaining: number, today: Da
     if (remaining <= GOAL_COMFORT_MAX * cum + 0.005) return r.date;
   }
   return null;
+}
+
+// ---------- goal slice inside the payday split ----------
+
+export interface SplitRow {
+  key: string;
+  label: string;
+  net: number;
+  bills: number;
+  goal: number;
+  /** Bills + item goal. */
+  committed: number;
+  fromSave: number;
+  fromLive: number;
+  /** Part of the "from savings" share that the savings slice couldn't cover and spilled into living cash. */
+  spill: number;
+  save: number;
+  live: number;
+  newSave: number;
+  newLive: number;
+  /** Living floor for this check (weekly floor × weeks in the period). */
+  floor: number;
+  tight: boolean;
+}
+
+export interface GoalSplit {
+  perPaycheck: number;
+  savePct: number;
+  rows: SplitRow[];
+  tight: boolean;
+  /** Cleanest split: 100% savings if it fits, else the smallest living share that keeps every check above the floor. */
+  recommendedPct: number | null;
+  /** Largest % of the slice that can come from living cash without breaking the floor on any check. */
+  maxLivePct: number;
+}
+
+/**
+ * Plug a per-paycheck goal slice into the active payday split. `savePct` of the slice comes
+ * from the savings transfer and the rest from living cash; anything the savings slice can't
+ * cover spills into living cash. Checked on the smallest and largest scheduled checks.
+ */
+export function goalSplit(plan: Plan, perPaycheck: number, savePct: number): GoalSplit {
+  const goal = Math.max(0, perPaycheck);
+  const pct = Math.min(100, Math.max(0, savePct)) / 100;
+  const floor = plan.floor.active * WEEKS_PER_PERIOD[plan.freq];
+
+  const order = plan.cycle.map((c, i) => ({ c, a: plan.cycleAllocs[i] })).sort((x, y) => x.c.net - y.c.net);
+  const picks = order.length > 1 && order[0].c.net !== order[order.length - 1].c.net ? [order[0], order[order.length - 1]] : [order[0]];
+
+  const rows: SplitRow[] = picks.map(({ c, a }) => {
+    const save = Math.max(0, a.savings + a.buffer);
+    const live = Math.max(0, a.spend);
+    const wantSave = goal * pct;
+    const fromSave = Math.min(wantSave, save);
+    const spill = wantSave - fromSave;
+    const fromLive = goal * (1 - pct) + spill;
+    const newLive = live - fromLive;
+    return {
+      key: c.key,
+      label: c.label,
+      net: c.net,
+      bills: a.bills,
+      goal,
+      committed: a.bills + goal,
+      fromSave,
+      fromLive,
+      spill,
+      save,
+      live,
+      newSave: save - fromSave,
+      newLive,
+      floor,
+      tight: goal > 0 && newLive < Math.min(floor, live) - 0.005,
+    };
+  });
+
+  // Largest living share every check can afford while staying at/above the floor.
+  const liveRoom = Math.min(...rows.map((r) => Math.max(0, r.live - r.floor)));
+  const maxLivePct = goal > 0 ? Math.min(100, Math.floor(((liveRoom / goal) * 100) / 5) * 5) : 100;
+  // Smallest living share needed because the savings slice is too small on some check.
+  const minSave = Math.min(...rows.map((r) => r.save));
+  const needLivePct = goal > 0 ? Math.max(0, Math.ceil(((goal - minSave) / goal) * 100 / 5) * 5) : 0;
+  const recommendedPct = goal <= 0 ? 100 : needLivePct <= maxLivePct ? 100 - needLivePct : null;
+
+  return { perPaycheck: goal, savePct: pct * 100, rows, tight: rows.some((r) => r.tight), recommendedPct, maxLivePct };
 }
