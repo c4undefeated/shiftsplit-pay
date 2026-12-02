@@ -320,3 +320,44 @@ export function clearHash() {
   const { pathname, search } = window.location;
   window.history.replaceState(null, '', pathname + search);
 }
+
+// ---------- first-visit routing ----------
+
+export const OPENED_APP_KEY = 'shiftsplit_opened_app';
+
+/** True when the user has entered real paycheck or bill data (not just untouched defaults). */
+export function hasMeaningfulData(s: AppState): boolean {
+  const k = s.known;
+  const d = defaultState().estimate;
+  const e = s.estimate;
+  const estimateTouched = s.incomeMode === 'estimate' && (e.rate !== d.rate || e.salary !== d.salary || e.totalHours !== d.totalHours || e.state !== d.state || e.payType !== d.payType);
+  return (
+    s.bills.length > 0 ||
+    k.amount > 0 ||
+    k.amountA > 0 ||
+    k.amountB > 0 ||
+    k.swing.shortAmount > 0 ||
+    k.swing.longAmount > 0 ||
+    s.calendar.nextPayday !== null ||
+    estimateTouched
+  );
+}
+
+/** Returning visitors skip the landing page: saved data on this device, or they've opened the calculator before. */
+export function isReturningVisitor(): boolean {
+  try {
+    if (localStorage.getItem(OPENED_APP_KEY) === 'true') return true;
+  } catch {
+    /* storage blocked */
+  }
+  const saved = loadLocal();
+  return saved !== null && hasMeaningfulData(saved);
+}
+
+export function markOpenedApp() {
+  try {
+    localStorage.setItem(OPENED_APP_KEY, 'true');
+  } catch {
+    /* ignore */
+  }
+}

@@ -12,7 +12,9 @@ export function Header({
   wishCount,
   showInstall,
   onInstallClick,
+  onHome,
 }: {
+  onHome: () => void;
   wishCount: number;
   showInstall: boolean;
   onInstallClick: () => void;
@@ -83,6 +85,11 @@ export function Header({
           <Button variant="primary" onClick={copyLink} title="Copy a bookmark link containing your full setup">
             <LinkIcon /> <span className="sm:hidden">Sync Link</span>
             <span className="hidden sm:inline">Copy Sync Link</span>
+          </Button>
+          <Button onClick={onHome} title="Home / How it works" className="!px-2.5">
+            <HomeIcon />
+            <span className="hidden sm:inline">How It Works</span>
+            <span className="sr-only sm:hidden">Home / How It Works</span>
           </Button>
           {showInstall && (
             <Button onClick={onInstallClick} title="Install ShiftSplit as an app" className="!px-2.5">
@@ -187,6 +194,15 @@ function MenuItem({ children, onClick, danger }: { children: ReactNode; onClick:
     <button type="button" role="menuitem" onClick={onClick} className={`flex min-h-[48px] w-full items-center px-4 text-left text-base ${danger ? 'text-rose-300' : 'text-slate-200'} hover:bg-slate-800 active:bg-slate-800`}>
       {children}
     </button>
+  );
+}
+
+function HomeIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M3 10.5 12 3l9 7.5" />
+      <path d="M5 9.5V21h14V9.5" />
+    </svg>
   );
 }
 

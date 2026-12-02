@@ -13,9 +13,17 @@ import { AffordSection } from './components/AffordSection';
 import { WishlistSection } from './components/WishlistSection';
 import { clearPhotos, clearPrivate, defaultPrivate, loadPrivate, savePrivate, type PrivateState } from './lib/private';
 import { uid } from './lib/storage';
-import { useInstall } from './lib/pwa';
+import { isStandalone, useInstall } from './lib/pwa';
+import { Landing, type LandingLoad } from './components/Landing';
+import { hasMeaningfulData, isReturningVisitor, markOpenedApp } from './lib/storage';
 import { InstallBanner, InstallSheet } from './components/InstallPrompt';
 import { MobileNav } from './components/MobileNav';
+
+/** First-time web visitors see the landing page; returning users, sync links and the installed app go straight to the calculator. */
+function initialView(fromLink: boolean): 'home' | 'app' {
+  if (fromLink || isStandalone() || isReturningVisitor()) return 'app';
+  return 'home';
+}
 
 function initialState(): { state: AppState; fromLink: boolean } {
   const fromHash = readHashState();
@@ -29,6 +37,7 @@ function initialState(): { state: AppState; fromLink: boolean } {
 export default function App() {
   const init = useRef(initialState());
   const [state, setState] = useState<AppState>(init.current.state);
+  const [view, setView] = useState<'home' | 'app'>(() => initialView(init.current.fromLink));
   const [toast, setToast] = useState<string | null>(init.current.fromLink ? 'Setup loaded from your sync link and saved on this device.' : null);
   const toastTimer = useRef<number>();
 
@@ -104,6 +113,49 @@ export default function App() {
     setState((s) => ({ ...s, calendar: { ...s.calendar, nextPayday: iso, anchorIndex: index } }));
   };
 
+  // ---------- landing ⇄ calculator ----------
+  const openApp = (focus?: string) => {
+    markOpenedApp();
+    setView('app');
+    setTimeout(() => {
+      const el = focus ? document.getElementById(focus) : null;
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else window.scrollTo({ top: 0 });
+    }, 60);
+  };
+  const okToReplace = () => !hasMeaningfulData(state) || window.confirm('Replace the numbers already saved on this device?');
+  const openDemo = () => {
+    if (!okToReplace()) return openApp();
+    setState(presetState('alternating'));
+    notify('Demo loaded — an alternating-shift worker. Change anything to make it yours.');
+    openApp('payday');
+  };
+  const loadFromLanding = (l: LandingLoad) => {
+    if (!okToReplace()) return openApp();
+    setState((s) => l.apply(s));
+    if (l.priv) setPriv(l.priv);
+    notify(l.message);
+    openApp(l.focus);
+  };
+  const goHome = () => {
+    setView('home');
+    window.scrollTo({ top: 0 });
+  };
+
+  if (view === 'home') {
+    return (
+      <div className="min-h-screen">
+        <Landing onStart={() => openApp()} onDemo={openDemo} onLoad={loadFromLanding} onInstall={() => setInstallSheet(true)} canInstall={!install.standalone} />
+        <InstallSheet api={install} open={installSheet} onClose={() => setInstallSheet(false)} onInstalled={onInstalled} />
+        {toast && (
+          <div role="status" aria-live="polite" className="fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom))] z-50 mx-auto w-fit max-w-[calc(100%-2rem)] rounded-xl bg-slate-800 px-4 py-2.5 text-sm text-white shadow-2xl ring-1 ring-slate-600">
+            {toast}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen pb-[calc(8.75rem+env(safe-area-inset-bottom))] lg:pb-0">
       {/* Solid strip behind the iOS status bar (black-translucent) so content never scrolls under the clock. */}
@@ -114,6 +166,7 @@ export default function App() {
         onReplace={setState}
         wishCount={priv.wishlist.length}
         showInstall={!install.standalone}
+        onHome={goHome}
         onInstallClick={() => setInstallSheet(true)}
         onReset={() => {
           setState(defaultState());

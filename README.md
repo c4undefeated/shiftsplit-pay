@@ -5,6 +5,8 @@ No backend, no accounts, no paid APIs — everything runs in the browser.
 
 ## Features
 
+- **Home / landing view** for first-time visitors: hero, a 4-tab "Pick Your Money Struggle" widget (Always Low Between Checks · Working Extra & Still Behind · Hours Swing Every Week · Trying to Save Without Going Broke) with sliders and Panic Way vs ShiftSplit Way comparisons built on the app's own bill-slice and living-floor math, a one-tap "Load These Numbers Into My Calculator", feature grid, 3-step payday reset and install callout. Returning users (saved paycheck/bill data), sync links and the installed app open straight into the calculator; the header's Home / How It Works button brings the landing page back.
+
 - **Two income modes**
   - *I Know My Take-Home*, three modes:
     - **Fixed / Steady** — same check every payday (Weekly, Biweekly, Semi-Monthly, Monthly).
